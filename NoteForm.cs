@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
@@ -101,12 +102,15 @@ internal sealed class NoteForm : Form
     private readonly Label _status;
     private readonly Button _themeButton;
     private readonly Button _hotkeyButton;
+    private readonly Button _syncButton;
     private readonly Panel _footer;
     private readonly Panel _editorHost;
     private readonly System.Windows.Forms.Timer _saveTimer;
+    private readonly System.Windows.Forms.Timer _autoSyncTimer;
     private readonly ToolTip _toolTip = new();
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
+    private readonly ContextMenuStrip _syncMenu;
     private readonly string _notePath;
     private readonly string _settingsPath;
 
@@ -117,11 +121,15 @@ internal sealed class NoteForm : Form
     private bool _suppressDeactivate;
     private bool _dirty;
     private bool _loading;
+    private bool _syncInProgress;
+    private bool _syncQueued;
+    private bool _closing;
     private string _colorSignature = string.Empty;
     private string _savedText = string.Empty;
     private uint _hotkeyModifiers = NativeMethods.ModAlt;
     private uint _hotkeyKey = NativeMethods.VkF3;
     private string _hotkeyText = "Alt+F3";
+    private WebDavSettings _webDav = new();
 
     public NoteForm(bool startHidden = false)
     {
@@ -245,6 +253,42 @@ internal sealed class NoteForm : Form
         _hotkeyButton.Click += (_, _) => ChangeHotkey();
         _toolTip.SetToolTip(_hotkeyButton, "更换全局呼出快捷键（当前 " + _hotkeyText + "）");
 
+        _syncButton = new Button
+        {
+            Dock = DockStyle.Right,
+            Width = 62,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Microsoft YaHei UI", 9f),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Text = "云同步",
+            TabStop = false,
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false,
+        };
+        _syncButton.FlatAppearance.BorderSize = 0;
+        _syncButton.Click += (_, _) =>
+        {
+            if (_webDav.IsConfigured)
+            {
+                _ = SyncNowAsync(manual: true);
+            }
+            else
+            {
+                OpenWebDavSettings();
+            }
+        };
+
+        _syncMenu = new ContextMenuStrip();
+        _syncMenu.Items.Add("立即同步", null, async (_, _) => await SyncNowAsync(manual: true));
+        _syncMenu.Items.Add("云同步设置…", null, (_, _) => OpenWebDavSettings());
+        _syncMenu.Opening += (_, _) =>
+        {
+            _syncMenu.Items[0].Enabled = _webDav.IsConfigured && !_syncInProgress;
+            _syncMenu.Items[1].Enabled = !_syncInProgress;
+        };
+        _syncButton.ContextMenuStrip = _syncMenu;
+        _toolTip.SetToolTip(_syncButton, "设置 WebDAV 云同步");
+
         _footer = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -254,6 +298,7 @@ internal sealed class NoteForm : Form
         _footer.Controls.Add(_status);
         _footer.Controls.Add(_themeButton);
         _footer.Controls.Add(_hotkeyButton);
+        _footer.Controls.Add(_syncButton);
 
         Controls.Add(_editorHost);
         Controls.Add(_footer);
@@ -266,6 +311,13 @@ internal sealed class NoteForm : Form
             ApplyEntryColors();
         };
 
+        _autoSyncTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+        _autoSyncTimer.Tick += (_, _) =>
+        {
+            _autoSyncTimer.Stop();
+            _ = SyncNowAsync(manual: false);
+        };
+
         ActiveControl = _editorElementHost;
         ApplyTheme();
 
@@ -273,9 +325,23 @@ internal sealed class NoteForm : Form
         _trayMenu.Items.Add("显示便签", null, (_, _) => ShowInFront());
         var hideItem = _trayMenu.Items.Add("隐藏便签", null, (_, _) => HideToBack());
         _trayMenu.Items.Add(new ToolStripSeparator());
+        var syncNowItem = _trayMenu.Items.Add(
+            "立即同步",
+            null,
+            async (_, _) => await SyncNowAsync(manual: true));
+        var syncSettingsItem = _trayMenu.Items.Add(
+            "云同步设置…",
+            null,
+            (_, _) => OpenWebDavSettings());
+        _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add(HelpMenu.Create());
         _trayMenu.Items.Add("退出", null, (_, _) => Close());
-        _trayMenu.Opening += (_, _) => hideItem.Enabled = Visible;
+        _trayMenu.Opening += (_, _) =>
+        {
+            hideItem.Enabled = Visible;
+            syncNowItem.Enabled = _webDav.IsConfigured && !_syncInProgress;
+            syncSettingsItem.Enabled = !_syncInProgress;
+        };
 
         _trayIcon = new NotifyIcon
         {
@@ -305,6 +371,8 @@ internal sealed class NoteForm : Form
 
             _trayMenu?.Dispose();
             _saveTimer?.Dispose();
+            _autoSyncTimer?.Dispose();
+            _syncMenu?.Dispose();
             _toolTip.Dispose();
         }
 
@@ -315,6 +383,11 @@ internal sealed class NoteForm : Form
     {
         base.OnLoad(e);
         LoadNote();
+
+        if (_webDav.IsConfigured && _webDav.AutoSync)
+        {
+            BeginInvoke((Action)(() => _ = SyncNowAsync(manual: false)));
+        }
     }
 
     protected override void SetVisibleCore(bool value)
@@ -419,6 +492,8 @@ internal sealed class NoteForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        _closing = true;
+        _autoSyncTimer.Stop();
         SaveNote();
         base.OnFormClosing(e);
     }
@@ -434,6 +509,12 @@ internal sealed class NoteForm : Form
         if (keyData == (Keys.Control | Keys.S))
         {
             SaveNote();
+            return true;
+        }
+
+        if (keyData == (Keys.Control | Keys.Shift | Keys.S))
+        {
+            _ = SyncNowAsync(manual: true);
             return true;
         }
 
@@ -618,8 +699,19 @@ internal sealed class NoteForm : Form
         _hotkeyButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
         _hotkeyButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
 
+        _syncButton.BackColor = _palette.Footer;
+        _syncButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
+        _syncButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
+        _syncMenu.BackColor = _palette.Paper;
+        _syncMenu.ForeColor = _palette.Muted;
+        foreach (ToolStripItem item in _syncMenu.Items)
+        {
+            item.ForeColor = _palette.Muted;
+        }
+
         _toolTip.SetToolTip(_themeButton, _dark ? "切换到亮色主题（Ctrl+T）" : "切换到暗色主题（Ctrl+T）");
         _toolTip.SetToolTip(_hotkeyButton, "更换全局呼出快捷键（当前 " + _hotkeyText + "）");
+        UpdateSyncButton();
 
         if (IsHandleCreated)
         {
@@ -678,6 +770,8 @@ internal sealed class NoteForm : Form
                         _hotkeyModifiers = settings.HotkeyModifiers;
                         _hotkeyKey = settings.HotkeyKey;
                     }
+
+                    _webDav = settings.WebDav ?? new WebDavSettings();
                 }
             }
         }
@@ -699,6 +793,7 @@ internal sealed class NoteForm : Form
                     Theme = _dark ? "dark" : "light",
                     HotkeyModifiers = _hotkeyModifiers,
                     HotkeyKey = _hotkeyKey,
+                    WebDav = _webDav,
                 },
                 new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(_settingsPath, json);
@@ -857,11 +952,367 @@ internal sealed class NoteForm : Form
             _dirty = false;
             _status.ForeColor = _palette.Muted;
             _status.Text = "已保存 " + DateTime.Now.ToString("HH:mm:ss") + " · " + _hotkeyText + " 呼出";
+            ScheduleAutoSync();
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
             _status.ForeColor = Color.FromArgb(196, 92, 78);
             _status.Text = "保存失败：" + ex.Message;
+        }
+    }
+
+    private void OpenWebDavSettings()
+    {
+        if (_syncInProgress)
+        {
+            return;
+        }
+
+        if (!Visible)
+        {
+            ShowInFront();
+        }
+
+        if (_syncInProgress)
+        {
+            return;
+        }
+
+        var storedPassword = SecretProtector.Unprotect(_webDav.PasswordProtected);
+        var passwordUnreadable = !string.IsNullOrEmpty(_webDav.PasswordProtected)
+            && string.IsNullOrEmpty(storedPassword);
+        var previous = _webDav.Clone();
+        var previousPassword = storedPassword;
+        var accepted = false;
+        var wasTopMost = TopMost;
+        _suppressDeactivate = true;
+        TopMost = false;
+
+        try
+        {
+            using var dialog = new WebDavSettingsDialog(_webDav, storedPassword, _dark)
+            {
+                Owner = this,
+            };
+
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+
+            accepted = true;
+            var connectionChanged = passwordUnreadable
+                || !string.Equals(previous.Url.Trim(), dialog.UrlSetting, StringComparison.Ordinal)
+                || !string.Equals(previous.UserName, dialog.UserNameSetting, StringComparison.Ordinal)
+                || !string.Equals(previousPassword, dialog.PasswordSetting, StringComparison.Ordinal);
+
+            string? protectedPassword = null;
+            if (connectionChanged)
+            {
+                try
+                {
+                    protectedPassword = SecretProtector.Protect(dialog.PasswordSetting);
+                }
+                catch (Exception ex) when (ex is CryptographicException or FormatException)
+                {
+                    ShowSyncMessage(
+                        "无法使用 Windows 凭据保护保存密码：" + ex.Message,
+                        "云同步设置",
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+            }
+
+            _webDav.Enabled = dialog.EnabledSetting;
+            _webDav.AutoSync = dialog.AutoSyncSetting;
+            _webDav.Url = dialog.UrlSetting;
+            _webDav.UserName = dialog.UserNameSetting;
+
+            if (connectionChanged)
+            {
+                _webDav.PasswordProtected = protectedPassword ?? string.Empty;
+                _webDav.ResetSyncState();
+            }
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            TopMost = wasTopMost;
+            Activate();
+            _editorElementHost.Focus();
+            _editor.Focus();
+        }
+
+        if (!accepted)
+        {
+            return;
+        }
+
+        SaveSettings();
+        UpdateSyncButton();
+        if (_webDav.IsConfigured)
+        {
+            _ = SyncNowAsync(manual: true);
+        }
+        else
+        {
+            SetStatus("云同步已关闭");
+        }
+    }
+
+    private async Task SyncNowAsync(bool manual)
+    {
+        if (_syncInProgress)
+        {
+            if (!manual)
+            {
+                _syncQueued = true;
+            }
+            else
+            {
+                SetStatus("正在同步，请稍候…");
+            }
+
+            return;
+        }
+
+        if (manual && !Visible)
+        {
+            ShowInFront();
+        }
+
+        if (!_webDav.IsConfigured)
+        {
+            if (manual)
+            {
+                SetStatus("尚未配置云同步");
+                OpenWebDavSettings();
+            }
+
+            return;
+        }
+
+        var localText = GetEditorText();
+        var localCanonical = WebDavSyncService.Canonicalize(localText);
+        _syncInProgress = true;
+        UpdateSyncButton();
+        SetStatus("正在同步…");
+
+        try
+        {
+            var service = new WebDavSyncService(_webDav);
+            var allowConflictPrompt = manual || Visible || !_startHidden;
+            var result = await service.SyncAsync(
+                localText,
+                info => ShowConflictDialogOnUiThread(info, allowConflictPrompt),
+                CancellationToken.None);
+
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            switch (result.Status)
+            {
+                case WebDavSyncStatus.Uploaded:
+                    SetStatus("已上传 " + DateTime.Now.ToString("HH:mm:ss"));
+                    break;
+                case WebDavSyncStatus.Downloaded:
+                    if (!string.Equals(
+                            WebDavSyncService.Canonicalize(GetEditorText()),
+                            localCanonical,
+                            StringComparison.Ordinal))
+                    {
+                        _webDav.ResetSyncState();
+                        SetStatus("同步期间内容有变化，请再次同步以处理冲突", error: true);
+                    }
+                    else
+                    {
+                        ApplyRemoteNote(result.Text ?? string.Empty);
+                        SetStatus("已下载远端内容 " + DateTime.Now.ToString("HH:mm:ss"));
+                    }
+
+                    break;
+                case WebDavSyncStatus.UpToDate:
+                    SetStatus("已是最新 " + DateTime.Now.ToString("HH:mm:ss"));
+                    break;
+                case WebDavSyncStatus.Conflict:
+                    SetStatus("同步冲突，点击「云同步」处理", error: true);
+                    break;
+                case WebDavSyncStatus.NotConfigured:
+                    SetStatus("尚未配置云同步");
+                    break;
+                case WebDavSyncStatus.Failed:
+                    SetStatus("同步失败：" + result.Message, error: true);
+                    if (manual)
+                    {
+                        ShowSyncMessage(
+                            result.Message ?? "同步失败，请检查设置和网络。",
+                            "云同步失败",
+                            MessageBoxIcon.Warning);
+                    }
+
+                    break;
+            }
+
+            SaveSettings();
+        }
+        finally
+        {
+            _syncInProgress = false;
+            if (!IsDisposed)
+            {
+                UpdateSyncButton();
+            }
+
+            if (_syncQueued && !_closing && !IsDisposed)
+            {
+                _syncQueued = false;
+                ScheduleAutoSync();
+            }
+        }
+    }
+
+    private ConflictResolution ShowConflictDialogOnUiThread(ConflictInfo info, bool allowPrompt)
+    {
+        if (!allowPrompt || IsDisposed || !IsHandleCreated)
+        {
+            return ConflictResolution.Cancel;
+        }
+
+        if (InvokeRequired)
+        {
+            try
+            {
+                var result = Invoke(
+                    new Func<ConflictInfo, bool, ConflictResolution>(ShowConflictDialogOnUiThread),
+                    info,
+                    allowPrompt);
+                return result is ConflictResolution resolution
+                    ? resolution
+                    : ConflictResolution.Cancel;
+            }
+            catch (InvalidOperationException)
+            {
+                return ConflictResolution.Cancel;
+            }
+        }
+
+        return ShowConflictDialog(info, allowPrompt: Visible);
+    }
+
+    private ConflictResolution ShowConflictDialog(ConflictInfo info, bool allowPrompt)
+    {
+        if (!allowPrompt)
+        {
+            return ConflictResolution.Cancel;
+        }
+
+        var wasTopMost = TopMost;
+        _suppressDeactivate = true;
+        TopMost = false;
+
+        try
+        {
+            using var dialog = new SyncConflictDialog(
+                info.LocalText,
+                info.RemoteText,
+                info.RemoteLastModified,
+                _dark)
+            {
+                Owner = this,
+            };
+            dialog.ShowDialog(this);
+            return dialog.Resolution;
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            TopMost = wasTopMost;
+            Activate();
+            _editorElementHost.Focus();
+            _editor.Focus();
+        }
+    }
+
+    private void ApplyRemoteNote(string text)
+    {
+        _loading = true;
+        try
+        {
+            SetEditorText(text);
+            _savedText = GetEditorText();
+            _dirty = false;
+
+            var directory = Path.GetDirectoryName(_notePath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllText(_notePath, NormalizeNewLines(text));
+            UpdateHint();
+            ApplyEntryColors();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _webDav.ResetSyncState();
+            SetStatus("同步已下载，但写入本地失败：" + ex.Message, error: true);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ScheduleAutoSync()
+    {
+        if (_closing || !_webDav.IsConfigured || !_webDav.AutoSync)
+        {
+            return;
+        }
+
+        _autoSyncTimer.Stop();
+        _autoSyncTimer.Start();
+    }
+
+    private void UpdateSyncButton()
+    {
+        _syncButton.Text = _syncInProgress ? "同步中" : "云同步";
+        _syncButton.Enabled = !_syncInProgress;
+        _syncButton.ForeColor = _webDav.IsConfigured ? _palette.Ink : _palette.Muted;
+        _toolTip.SetToolTip(
+            _syncButton,
+            _syncInProgress
+                ? "正在同步…"
+                : _webDav.IsConfigured
+                    ? "点击立即同步；右键打开设置（Ctrl+Shift+S）"
+                    : "设置 WebDAV 云同步");
+    }
+
+    private void SetStatus(string text, bool error = false)
+    {
+        _status.ForeColor = error ? Color.FromArgb(196, 92, 78) : _palette.Muted;
+        _status.Text = text;
+    }
+
+    private void ShowSyncMessage(string text, string caption, MessageBoxIcon icon)
+    {
+        var wasTopMost = TopMost;
+        _suppressDeactivate = true;
+        TopMost = false;
+
+        try
+        {
+            MessageBox.Show(this, text, caption, MessageBoxButtons.OK, icon);
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            TopMost = wasTopMost;
+            Activate();
+            _editorElementHost.Focus();
+            _editor.Focus();
         }
     }
 
@@ -1047,6 +1498,12 @@ internal sealed class NoteForm : Form
             HideToBack();
             e.Handled = true;
         }
+        else if (WpfKeyboard.Modifiers == (WpfModifierKeys.Control | WpfModifierKeys.Shift)
+            && e.Key == WpfKey.S)
+        {
+            _ = SyncNowAsync(manual: true);
+            e.Handled = true;
+        }
         else if (WpfKeyboard.Modifiers == WpfModifierKeys.Control && e.Key == WpfKey.S)
         {
             SaveNote();
@@ -1181,13 +1638,4 @@ internal sealed class NoteForm : Form
         Color Hint,
         Color[] Tints,
         Color[] EntryInks);
-
-    private sealed class AppSettings
-    {
-        public string Theme { get; set; } = "light";
-
-        public uint HotkeyModifiers { get; set; } = NativeMethods.ModAlt;
-
-        public uint HotkeyKey { get; set; } = NativeMethods.VkF3;
-    }
 }

@@ -18,6 +18,7 @@ A quiet Windows desktop notepad. Press `Alt+F3` (customizable), capture a though
 - **Stay focused**: switching to another app removes the always-on-top state and moves the note behind other windows. No taskbar button during normal use.
 - **System tray**: click the tray icon to show the note, or right-click to show, hide, or exit the app.
 - **Automatic saving**: saves about 0.6 seconds after typing stops, and on focus loss or exit.
+- **Optional WebDAV sync**: sync `note.txt` to Jianguoyun, Nextcloud, Synology, and other WebDAV services. It syncs on launch and after saves, supports `Ctrl+Shift+S` for manual sync, and shows a side-by-side conflict prompt.
 - **Light and dark themes**: use `Ctrl+T` or the bottom-right button; your preference is remembered.
 - **Simple editing**: multiline plain text, tabs, no auto-wrap (long lines scroll horizontally), and a resizable window, with a minimum size of 300 × 220.
 - **One tint per entry**: adjacent entries cycle through six low-saturation background tints, with a separate set for light and dark themes. Entries are separated by a little space, and text tone and size shift subtly from entry to entry. Each nonempty line is a separate entry, including links and list items.
@@ -45,10 +46,28 @@ Supports Windows 10 / 11 x64; no installer is needed. The standalone build extra
 | `Alt+F3` (default, customizable) | Show / hide from any app |
 | `Esc` | Hide the window |
 | `Ctrl+S` | Save immediately |
+| `Ctrl+Shift+S` | Sync now (after WebDAV setup) |
 | `Ctrl+T` | Toggle light / dark theme |
 | `Alt+F4` or the top-right `X` | Exit |
 
 Click the **快捷键** button at the bottom right, press a new combination (it must include `Ctrl` or `Alt`; `Shift` is optional), then click **保存** to apply and remember it. **恢复默认** restores `Alt+F3`.
+
+## WebDAV sync (optional)
+
+The first click on **云同步** at the bottom right opens setup; after configuration, left-click syncs immediately and right-click opens setup again. You can also right-click the tray icon and choose **云同步设置…**. Enter the WebDAV file URL, username, and app password. Jianguoyun, Nextcloud, Synology, and other WebDAV-compatible services are supported.
+
+1. Use the full file URL, for example `https://dav.jianguoyun.com/dav/DeskNote/note.txt`. If the URL ends with `/`, `note.txt` is appended automatically.
+2. Use the WebDAV account or app password from your provider. DeskNote currently uses Basic authentication.
+3. Use **Test connection** before saving.
+
+Behavior:
+
+- Syncs on launch and after saves. With automatic sync off, use `Ctrl+Shift+S`, **立即同步** in the tray menu, or right-click the **云同步** button.
+- On the first sync, if local and remote both contain different content, you choose which side to keep.
+- Later syncs compare against the last sync state. If both sides changed, a side-by-side dialog prevents silent overwrites.
+- Only one `note.txt` is stored remotely as UTF-8 plain text; the file limit is 2 MB.
+- The password is encrypted with Windows DPAPI and can only be decrypted by the current Windows user. Re-enter it after moving to another PC or Windows user.
+- Public addresses must use HTTPS. HTTP for localhost or a LAN address shows a security warning.
 
 ## Start at sign-in (optional)
 
@@ -69,9 +88,9 @@ The app starts hidden at sign-in; press your current shortcut (default `Alt+F3`)
 | File | Location |
 | --- | --- |
 | Note contents (UTF-8 plain text) | `%APPDATA%\DeskNote\note.txt` |
-| Theme and shortcut preferences | `%APPDATA%\DeskNote\settings.json` |
+| Theme, shortcut, and WebDAV settings | `%APPDATA%\DeskNote\settings.json` |
 
-Exit the app before copying or restoring `note.txt`. To update, replace the program files; your note is stored separately. Delete `settings.json` to restore the default light theme and the `Alt+F3` shortcut.
+Exit the app before copying or restoring `note.txt`. To update, replace the program files; your note is stored separately. Delete `settings.json` to restore the default light theme and the `Alt+F3` shortcut and to clear WebDAV settings. The WebDAV password is never stored in plaintext in that file.
 
 ## Build from source
 
@@ -105,11 +124,17 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 | `NoteForm.cs` | Editing, automatic saving, themes, and window behavior |
 | `HotkeyDialog.cs` | Shortcut-change dialog and key validation |
 | `Interop.cs` | Win32 hotkeys, window ordering, and theme APIs |
+| `WebDavClient.cs` | WebDAV download, upload, directory creation, and error mapping |
+| `WebDavSyncService.cs` | Sync decisions, conflict handling, and local sync state |
+| `WebDavSettingsDialog.cs` | WebDAV setup and connection test UI |
+| `SyncConflictDialog.cs` | Local / remote comparison and conflict choice |
+| `SecretProtector.cs` | Windows DPAPI protection for the WebDAV password |
 | `app.ico` | Application icon |
 
 ## Limitations
 
-- One plain-text note; no images, rich text, multiple pages, or cloud sync.
+- One plain-text note; no images, rich text, or multiple pages.
+- WebDAV sync supports Basic authentication and a single `note.txt`; it does not provide real-time multi-device collaboration, history, or folder sync.
 - If another app uses the default `Alt+F3`, click the **快捷键** button at the bottom right to choose another combination.
 - Documentation is available in Chinese and English; the app's buttons and messages are currently in Chinese.
 
