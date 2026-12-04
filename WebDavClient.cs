@@ -16,7 +16,15 @@ internal enum WebDavFailureKind
     Authorization,
     Conflict,
     PreconditionFailed,
+    NotFound,
     Server,
+}
+
+internal enum RemoteFileState
+{
+    Missing,
+    Exists,
+    Unknown,
 }
 
 internal sealed class WebDavException : Exception
@@ -191,7 +199,7 @@ internal sealed class WebDavClient : IDisposable
                 && (response.StatusCode == HttpStatusCode.Conflict
                     || response.StatusCode == HttpStatusCode.NotFound))
             {
-                await EnsureParentCollectionsAsync(cancellationToken).ConfigureAwait(false);
+                await EnsureParentCollectionsAsync(_fileUri, cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
@@ -208,6 +216,158 @@ internal sealed class WebDavClient : IDisposable
                 response.Headers.ETag?.Tag,
                 response.Content.Headers.LastModified);
         }
+    }
+
+    public async Task<RemoteFileState> GetFileStateAsync(
+        string relativePath,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Head,
+            BuildChildUri(relativePath));
+        using var response = await SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.IsSuccessStatusCode)
+        {
+            return RemoteFileState.Exists;
+        }
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return RemoteFileState.Missing;
+        }
+
+        if (response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+        {
+            return await GetFileStateWithPropFindAsync(relativePath, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        ThrowIfNotSuccess(response, "检查远端附件");
+        return RemoteFileState.Unknown;
+    }
+
+    public async Task DownloadFileAsync(
+        string relativePath,
+        Stream destination,
+        long maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildChildUri(relativePath));
+        using var response = await SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new WebDavException(
+                WebDavFailureKind.NotFound,
+                "远端附件不存在。");
+        }
+
+        ThrowIfNotSuccess(response, "下载附件");
+        if (response.Content.Headers.ContentLength > maxBytes)
+        {
+            throw new WebDavException(
+                WebDavFailureKind.Server,
+                "附件大小与记录不一致，已停止下载。");
+        }
+
+        await using var source = await response.Content
+            .ReadAsStreamAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var buffer = new byte[81920];
+        long total = 0;
+        while (true)
+        {
+            var read = await source
+                .ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)
+                .ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                throw new WebDavException(
+                    WebDavFailureKind.Server,
+                    "附件大小与记录不一致，已停止下载。");
+            }
+
+            await destination
+                .WriteAsync(buffer.AsMemory(0, read), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task UploadFileAsync(
+        string relativePath,
+        string localPath,
+        CancellationToken cancellationToken)
+    {
+        var uri = BuildChildUri(relativePath);
+        for (var attempt = 0; ; attempt++)
+        {
+            await using var source = new FileStream(
+                localPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                81920,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using var request = new HttpRequestMessage(HttpMethod.Put, uri)
+            {
+                Content = new StreamContent(source),
+            };
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            request.Content.Headers.ContentLength = source.Length;
+
+            using var response = await SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken).ConfigureAwait(false);
+
+            if (attempt == 0
+                && (response.StatusCode == HttpStatusCode.Conflict
+                    || response.StatusCode == HttpStatusCode.NotFound))
+            {
+                await EnsureParentCollectionsAsync(uri, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            ThrowIfNotSuccess(response, "上传附件");
+            return;
+        }
+    }
+
+    public async Task DeleteFileAsync(
+        string relativePath,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BuildChildUri(relativePath));
+        using var response = await SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return;
+        }
+
+        ThrowIfNotSuccess(response, "删除远端附件");
     }
 
     public async Task TestAsync(CancellationToken cancellationToken)
@@ -288,17 +448,19 @@ internal sealed class WebDavClient : IDisposable
         }
     }
 
-    private async Task EnsureParentCollectionsAsync(CancellationToken cancellationToken)
+    private async Task EnsureParentCollectionsAsync(
+        Uri fileUri,
+        CancellationToken cancellationToken)
     {
-        var segments = Uri.UnescapeDataString(_fileUri.AbsolutePath)
+        var segments = Uri.UnescapeDataString(fileUri.AbsolutePath)
             .Split('/', StringSplitOptions.RemoveEmptyEntries);
         for (var count = 1; count < segments.Length; count++)
         {
             var path = "/" + string.Join('/', segments.Take(count)) + "/";
-            var builder = new UriBuilder(_fileUri)
+            var builder = new UriBuilder(fileUri)
             {
                 Path = path,
-                Query = string.Empty,
+                Query = fileUri.Query.TrimStart('?'),
                 Fragment = string.Empty,
             };
 
@@ -313,6 +475,56 @@ internal sealed class WebDavClient : IDisposable
                 ThrowIfNotSuccess(response, "创建远端目录");
             }
         }
+    }
+
+    private Uri BuildChildUri(string relativePath)
+    {
+        var segments = relativePath
+            .Replace('\\', '/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(Uri.EscapeDataString);
+        var child = new Uri(_fileUri, string.Join('/', segments));
+        if (string.IsNullOrEmpty(_fileUri.Query))
+        {
+            return child;
+        }
+
+        return new UriBuilder(child)
+        {
+            Query = _fileUri.Query.TrimStart('?'),
+        }.Uri;
+    }
+
+    private async Task<RemoteFileState> GetFileStateWithPropFindAsync(
+        string relativePath,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            new HttpMethod("PROPFIND"),
+            BuildChildUri(relativePath));
+        request.Headers.TryAddWithoutValidation("Depth", "0");
+        using var response = await SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.MultiStatus)
+        {
+            return RemoteFileState.Exists;
+        }
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return RemoteFileState.Missing;
+        }
+
+        if (response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+        {
+            return RemoteFileState.Unknown;
+        }
+
+        ThrowIfNotSuccess(response, "检查远端附件");
+        return RemoteFileState.Unknown;
     }
 
     private static async Task<string> ReadLimitedTextAsync(
@@ -400,6 +612,10 @@ internal sealed class WebDavClient : IDisposable
                 throw new WebDavException(
                     WebDavFailureKind.PreconditionFailed,
                     "远端便签已被其他设备修改，请重新同步。");
+            case HttpStatusCode.NotFound:
+                throw new WebDavException(
+                    WebDavFailureKind.NotFound,
+                    action + "失败：远端文件不存在。");
             default:
                 throw new WebDavException(
                     WebDavFailureKind.Server,

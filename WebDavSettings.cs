@@ -20,10 +20,28 @@ internal sealed class WebDavSettings
 
     public DateTimeOffset? LastSyncedAt { get; set; }
 
+    public List<string> PendingAttachmentDeletions { get; set; } = [];
+
     [JsonIgnore]
     public bool IsConfigured => Enabled && !string.IsNullOrWhiteSpace(Url);
 
-    public WebDavSettings Clone() => (WebDavSettings)MemberwiseClone();
+    public WebDavSettings Clone()
+    {
+        var clone = (WebDavSettings)MemberwiseClone();
+        clone.PendingAttachmentDeletions = [.. PendingAttachmentDeletions];
+        return clone;
+    }
+
+    public void QueueAttachmentDeletion(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath)
+            || PendingAttachmentDeletions.Contains(relativePath, StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        PendingAttachmentDeletions.Add(relativePath);
+    }
 
     public void ResetSyncState()
     {

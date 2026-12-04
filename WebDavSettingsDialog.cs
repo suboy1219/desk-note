@@ -51,7 +51,7 @@ internal sealed class WebDavSettingsDialog : Form
 
         var title = CreateLabel("WebDAV 云同步", 16, 14, 508, 22, _ink, 11f);
         var subtitle = CreateLabel(
-            "把 note.txt 同步到你的 WebDAV 服务器（坚果云、Nextcloud、群晖等）。",
+            "把便签和附件同步到你的 WebDAV 服务器（坚果云、Nextcloud、群晖等）。",
             16,
             40,
             508,
@@ -85,14 +85,14 @@ internal sealed class WebDavSettingsDialog : Form
         _password.UseSystemPasswordChar = true;
 
         _autoSync = CreateCheckBox(
-            "保存便签后自动同步（关闭后可用 Ctrl+Shift+S 手动同步）",
+            "保存便签或附件后自动同步（关闭后可用 Ctrl+Shift+S 手动同步）",
             16,
             256,
             508,
             settings.AutoSync);
 
         var securityHint = CreateLabel(
-            "密码使用 Windows DPAPI 加密，仅保存在本机。WebDAV 内容会以 UTF-8 纯文本上传。",
+            "密码使用 Windows DPAPI 加密。便签以 UTF-8 纯文本上传，附件存入同目录的 attachments 文件夹。",
             16,
             284,
             508,

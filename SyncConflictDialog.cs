@@ -142,7 +142,8 @@ internal sealed class SyncConflictDialog : Form
 
     private TextBox CreatePreview(string text, int x, int y, int width, int height)
     {
-        var preview = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var preview = AttachmentRef.HumanizeMarkers(
+            text.Replace("\r\n", "\n").Replace('\r', '\n'));
         if (preview.Length == 0)
         {
             preview = "（空）";

@@ -18,7 +18,8 @@ A quiet Windows desktop notepad. Press `Alt+F3` (customizable), capture a though
 - **Stay focused**: switching to another app removes the always-on-top state and moves the note behind other windows. No taskbar button during normal use.
 - **System tray**: click the tray icon to show the note, or right-click to show, hide, or exit the app.
 - **Automatic saving**: saves about 0.6 seconds after typing stops, and on focus loss or exit.
-- **Optional WebDAV sync**: sync `note.txt` to Jianguoyun, Nextcloud, Synology, and other WebDAV services. It syncs on launch and after saves, supports `Ctrl+Shift+S` for manual sync, and shows a side-by-side conflict prompt.
+- **Image and file attachments**: click **附件** at the bottom right to choose an image or any file. Each attachment appears as one paperclip icon and opens in the system default app. Right-click the icon to rename it, replace the file, or delete it. Attachments upload and download with WebDAV automatically, up to 100 MB per file.
+- **Optional WebDAV sync**: sync `note.txt` and attachments to Jianguoyun, Nextcloud, Synology, and other WebDAV services. It syncs on launch and after saves, supports `Ctrl+Shift+S` for manual sync, and shows a side-by-side conflict prompt.
 - **Light and dark themes**: use `Ctrl+T` or the bottom-right button; your preference is remembered.
 - **Simple editing**: multiline plain text, tabs, no auto-wrap (long lines scroll horizontally), and a resizable window, with a minimum size of 300 × 220.
 - **One tint per entry**: adjacent entries cycle through six low-saturation background tints, with a separate set for light and dark themes. Entries are separated by a little space, and text tone and size shift subtly from entry to entry. Each nonempty line is a separate entry, including links and list items.
@@ -65,7 +66,9 @@ Behavior:
 - Syncs on launch and after saves. With automatic sync off, use `Ctrl+Shift+S`, **立即同步** in the tray menu, or right-click the **云同步** button.
 - On the first sync, if local and remote both contain different content, you choose which side to keep.
 - Later syncs compare against the last sync state. If both sides changed, a side-by-side dialog prevents silent overwrites.
-- Only one `note.txt` is stored remotely as UTF-8 plain text; the file limit is 2 MB.
+- The remote side stores a UTF-8 plain-text `note.txt` (2 MB limit) and an `attachments/` directory next to it. Each attachment is limited to 100 MB.
+- Each line of `note.txt` is still one entry; attachment entries use a dedicated marker in the same file. Attachment bodies are content-addressed, verified during sync, and missing copies are downloaded automatically.
+- Right-click an icon to rename, replace, or delete it. Deletion removes the local cache immediately and removes the old remote file after the note syncs successfully. Failed cloud cleanup is queued and retried on the next sync.
 - The password is encrypted with Windows DPAPI and can only be decrypted by the current Windows user. Re-enter it after moving to another PC or Windows user.
 - Public addresses must use HTTPS. HTTP for localhost or a LAN address shows a security warning.
 
@@ -88,9 +91,10 @@ The app starts hidden at sign-in; press your current shortcut (default `Alt+F3`)
 | File | Location |
 | --- | --- |
 | Note contents (UTF-8 plain text) | `%APPDATA%\DeskNote\note.txt` |
+| Attachment files | `%APPDATA%\DeskNote\attachments\` |
 | Theme, shortcut, and WebDAV settings | `%APPDATA%\DeskNote\settings.json` |
 
-Exit the app before copying or restoring `note.txt`. To update, replace the program files; your note is stored separately. Delete `settings.json` to restore the default light theme and the `Alt+F3` shortcut and to clear WebDAV settings. The WebDAV password is never stored in plaintext in that file.
+Exit the app before copying or restoring both `note.txt` and the `attachments` folder for a complete backup. Copying only `note.txt` keeps attachment icons but not the attachment files. To update, replace the program files; your note is stored separately. Delete `settings.json` to restore the default light theme and the `Alt+F3` shortcut and to clear WebDAV settings. The WebDAV password is never stored in plaintext in that file.
 
 ## Build from source
 
@@ -129,12 +133,16 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 | `WebDavSettingsDialog.cs` | WebDAV setup and connection test UI |
 | `SyncConflictDialog.cs` | Local / remote comparison and conflict choice |
 | `SecretProtector.cs` | Windows DPAPI protection for the WebDAV password |
+| `AttachmentRef.cs` | Attachment markers, filename handling, and paths |
+| `AttachmentStore.cs` | Attachment import, content hashing, and local cache |
+| `AttachmentEditDialog.cs` | Attachment rename/replace UI and file picker |
 | `app.ico` | Application icon |
 
 ## Limitations
 
-- One plain-text note; no images, rich text, or multiple pages.
-- WebDAV sync supports Basic authentication and a single `note.txt`; it does not provide real-time multi-device collaboration, history, or folder sync.
+- The note body is plain text; attachments are separate icon entries, without image previews, rich text, or multiple pages.
+- This release only supports Windows 10 / 11 x64. There is no mobile client or mobile web UI yet; image/file picking and automatic sync on phones require a separate mobile entry point.
+- WebDAV sync supports Basic authentication and `note.txt` plus an attachment directory; it does not provide real-time multi-device collaboration or history.
 - If another app uses the default `Alt+F3`, click the **快捷键** button at the bottom right to choose another combination.
 - Documentation is available in Chinese and English; the app's buttons and messages are currently in Chinese.
 

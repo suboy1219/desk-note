@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -8,7 +9,9 @@ using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using WpfApplicationCommands = System.Windows.Input.ApplicationCommands;
 using WpfBrushes = System.Windows.Media.Brushes;
+using WpfButton = System.Windows.Controls.Button;
 using WpfContextMenu = System.Windows.Controls.ContextMenu;
+using WpfCursors = System.Windows.Input.Cursors;
 using WpfDataFormats = System.Windows.DataFormats;
 using WpfDataObject = System.Windows.DataObject;
 using WpfDataObjectPastingEventArgs = System.Windows.DataObjectPastingEventArgs;
@@ -16,6 +19,7 @@ using WpfDocument = System.Windows.Documents.FlowDocument;
 using WpfFontFamily = System.Windows.Media.FontFamily;
 using WpfFormattedText = System.Windows.Media.FormattedText;
 using WpfFlowDirection = System.Windows.FlowDirection;
+using WpfInlineUIContainer = System.Windows.Documents.InlineUIContainer;
 using WpfKey = System.Windows.Input.Key;
 using WpfKeyEventArgs = System.Windows.Input.KeyEventArgs;
 using WpfKeyboard = System.Windows.Input.Keyboard;
@@ -31,6 +35,7 @@ using WpfSeparator = System.Windows.Controls.Separator;
 using WpfSolidColorBrush = System.Windows.Media.SolidColorBrush;
 using WpfStyle = System.Windows.Style;
 using WpfTextRange = System.Windows.Documents.TextRange;
+using WpfTextBlock = System.Windows.Controls.TextBlock;
 using WpfThickness = System.Windows.Thickness;
 using WpfTypeface = System.Windows.Media.Typeface;
 using WpfVisualTreeHelper = System.Windows.Media.VisualTreeHelper;
@@ -103,6 +108,7 @@ internal sealed class NoteForm : Form
     private readonly Button _themeButton;
     private readonly Button _hotkeyButton;
     private readonly Button _syncButton;
+    private readonly Button _attachButton;
     private readonly Panel _footer;
     private readonly Panel _editorHost;
     private readonly System.Windows.Forms.Timer _saveTimer;
@@ -111,6 +117,8 @@ internal sealed class NoteForm : Form
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
     private readonly ContextMenuStrip _syncMenu;
+    private readonly AttachmentStore _attachmentStore;
+    private readonly string _appDirectory;
     private readonly string _notePath;
     private readonly string _settingsPath;
 
@@ -123,6 +131,7 @@ internal sealed class NoteForm : Form
     private bool _loading;
     private bool _syncInProgress;
     private bool _syncQueued;
+    private bool _attachmentBusy;
     private bool _closing;
     private string _colorSignature = string.Empty;
     private string _savedText = string.Empty;
@@ -135,11 +144,12 @@ internal sealed class NoteForm : Form
     {
         _startHidden = startHidden;
 
-        var appDir = Path.Combine(
+        _appDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "DeskNote");
-        _notePath = Path.Combine(appDir, "note.txt");
-        _settingsPath = Path.Combine(appDir, "settings.json");
+        _notePath = Path.Combine(_appDirectory, "note.txt");
+        _settingsPath = Path.Combine(_appDirectory, "settings.json");
+        _attachmentStore = new AttachmentStore(_appDirectory);
         LoadSettings();
 
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -289,6 +299,22 @@ internal sealed class NoteForm : Form
         _syncButton.ContextMenuStrip = _syncMenu;
         _toolTip.SetToolTip(_syncButton, "设置 WebDAV 云同步");
 
+        _attachButton = new Button
+        {
+            Dock = DockStyle.Right,
+            Width = 48,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Microsoft YaHei UI", 9f),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Text = "附件",
+            TabStop = false,
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false,
+        };
+        _attachButton.FlatAppearance.BorderSize = 0;
+        _attachButton.Click += async (_, _) => await AddAttachmentAsync();
+        _toolTip.SetToolTip(_attachButton, "添加图片或文件，保存后自动同步");
+
         _footer = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -299,6 +325,7 @@ internal sealed class NoteForm : Form
         _footer.Controls.Add(_themeButton);
         _footer.Controls.Add(_hotkeyButton);
         _footer.Controls.Add(_syncButton);
+        _footer.Controls.Add(_attachButton);
 
         Controls.Add(_editorHost);
         Controls.Add(_footer);
@@ -702,6 +729,10 @@ internal sealed class NoteForm : Form
         _syncButton.BackColor = _palette.Footer;
         _syncButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
         _syncButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
+        _attachButton.BackColor = _palette.Footer;
+        _attachButton.ForeColor = _palette.Muted;
+        _attachButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
+        _attachButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
         _syncMenu.BackColor = _palette.Paper;
         _syncMenu.ForeColor = _palette.Muted;
         foreach (ToolStripItem item in _syncMenu.Items)
@@ -772,6 +803,7 @@ internal sealed class NoteForm : Form
                     }
 
                     _webDav = settings.WebDav ?? new WebDavSettings();
+                    _webDav.PendingAttachmentDeletions ??= [];
                 }
             }
         }
@@ -961,6 +993,479 @@ internal sealed class NoteForm : Form
         }
     }
 
+    private async Task AddAttachmentAsync()
+    {
+        if (_attachmentBusy)
+        {
+            return;
+        }
+
+        string? selectedPath = null;
+        var wasTopMost = TopMost;
+        _suppressDeactivate = true;
+        TopMost = false;
+        try
+        {
+            selectedPath = AttachmentPicker.Choose(this, "选择图片或文件");
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            TopMost = wasTopMost;
+            Activate();
+            _editorElementHost.Focus();
+            _editor.Focus();
+        }
+
+        if (string.IsNullOrEmpty(selectedPath))
+        {
+            return;
+        }
+
+        _attachmentBusy = true;
+        _attachButton.Enabled = false;
+        try
+        {
+            SetStatus("正在保存附件…");
+            var attachment = await _attachmentStore
+                .ImportAsync(selectedPath, CancellationToken.None);
+            if (_closing || IsDisposed)
+            {
+                return;
+            }
+
+            InsertAttachment(attachment);
+            SaveNote();
+            if (_dirty)
+            {
+                SetStatus("附件已加入界面，但保存失败，请重试", error: true);
+                return;
+            }
+
+            SetStatus(
+                _webDav.IsConfigured && _webDav.AutoSync
+                    ? "已添加附件：" + attachment.FileName + "，正在自动同步…"
+                    : "已添加附件：" + attachment.FileName);
+        }
+        catch (Exception ex) when (ex is AttachmentException
+            or IOException
+            or UnauthorizedAccessException
+            or ArgumentException)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            SetStatus("添加附件失败：" + ex.Message, error: true);
+            ShowSyncMessage(ex.Message, "添加附件", MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _attachmentBusy = false;
+            if (!IsDisposed)
+            {
+                _attachButton.Enabled = true;
+            }
+        }
+    }
+
+    private void InsertAttachment(AttachmentRef attachment)
+    {
+        var paragraph = CreateAttachmentParagraph(attachment);
+        var blocks = _editor.Document.Blocks;
+        var current = _editor.CaretPosition.Paragraph;
+        if (current is null)
+        {
+            blocks.Add(paragraph);
+        }
+        else
+        {
+            var currentText = GetParagraphText(current)
+                .Replace("\uFFFC", string.Empty)
+                .Trim();
+            var replaceEmptyLine = currentText.Length == 0 && GetAttachment(current) is null;
+            blocks.InsertAfter(current, paragraph);
+            if (replaceEmptyLine)
+            {
+                blocks.Remove(current);
+            }
+        }
+
+        ApplyEntryColors();
+        _editor.CaretPosition = paragraph.ContentEnd;
+        _editor.Focus();
+        paragraph.BringIntoView();
+        MarkDirty();
+    }
+
+    private async Task OpenAttachmentAsync(AttachmentRef attachment)
+    {
+        try
+        {
+            SaveNote();
+            var localValid = await _attachmentStore
+                .HasValidCopyAsync(attachment, verifyHash: true, CancellationToken.None);
+            if (!localValid)
+            {
+                if (!_webDav.IsConfigured)
+                {
+                    SetStatus("附件尚未下载到本机，请先配置并启用云同步", error: true);
+                    ShowSyncMessage(
+                        "这个附件只存在于远端，当前没有可用的本地副本。",
+                        "打开附件",
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (_syncInProgress)
+                {
+                    SetStatus("云同步正在进行，附件稍后可用，请再点一次", error: true);
+                    return;
+                }
+
+                SetStatus("正在下载附件…");
+                var service = new WebDavSyncService(_webDav, _attachmentStore);
+                await service.EnsureAttachmentDownloadedAsync(
+                    attachment,
+                    CancellationToken.None);
+            }
+
+            if (_closing || IsDisposed)
+            {
+                return;
+            }
+
+            var path = _attachmentStore.GetLocalPath(attachment);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                WorkingDirectory = Path.GetDirectoryName(path) ?? _appDirectory,
+                UseShellExecute = true,
+            });
+            SetStatus("已打开附件：" + attachment.FileName);
+        }
+        catch (Exception ex) when (ex is AttachmentException
+            or WebDavException
+            or IOException
+            or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception
+            or InvalidOperationException)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            SetStatus("打开附件失败：" + ex.Message, error: true);
+            ShowSyncMessage(ex.Message, "打开附件", MessageBoxIcon.Warning);
+        }
+    }
+
+    private async Task EditAttachmentAsync(WpfButton button, WpfParagraph paragraph)
+    {
+        if (_attachmentBusy)
+        {
+            return;
+        }
+
+        if (_syncInProgress)
+        {
+            SetStatus("正在同步，请稍后再编辑附件", error: true);
+            return;
+        }
+
+        if (button.Tag is not AttachmentRef original)
+        {
+            return;
+        }
+
+        var accepted = false;
+        var editedName = string.Empty;
+        string? replacementPath = null;
+        var wasTopMost = TopMost;
+        _suppressDeactivate = true;
+        TopMost = false;
+        try
+        {
+            using var dialog = new AttachmentEditDialog(original, _dark)
+            {
+                Owner = this,
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                accepted = true;
+                editedName = dialog.FileNameSetting;
+                replacementPath = dialog.ReplacementPath;
+            }
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            TopMost = wasTopMost;
+            Activate();
+            _editorElementHost.Focus();
+        }
+
+        if (!accepted || string.IsNullOrWhiteSpace(editedName))
+        {
+            return;
+        }
+
+        _attachmentBusy = true;
+        _attachButton.Enabled = false;
+        try
+        {
+            AttachmentRef updated;
+            AttachmentRef? importedAliasSource = null;
+            if (!string.IsNullOrEmpty(replacementPath))
+            {
+                SetStatus("正在替换附件…");
+                var imported = await _attachmentStore
+                    .ImportAsync(replacementPath, CancellationToken.None);
+                updated = imported.WithFileName(editedName);
+                if (!string.Equals(
+                        updated.RelativePath,
+                        imported.RelativePath,
+                        StringComparison.Ordinal))
+                {
+                    _attachmentStore.CopyLocal(imported, updated);
+                    importedAliasSource = imported;
+                }
+            }
+            else
+            {
+                updated = original.WithFileName(editedName);
+                if (string.Equals(
+                        updated.RelativePath,
+                        original.RelativePath,
+                        StringComparison.Ordinal))
+                {
+                    SetStatus("附件没有变化");
+                    return;
+                }
+
+                SetStatus("正在更新附件…");
+                if (!await _attachmentStore
+                        .HasValidCopyAsync(original, verifyHash: true, CancellationToken.None))
+                {
+                    if (!_webDav.IsConfigured)
+                    {
+                        throw new AttachmentException("附件文件不在本机，暂时无法修改名称。");
+                    }
+
+                    var service = new WebDavSyncService(_webDav, _attachmentStore);
+                    await service.EnsureAttachmentDownloadedAsync(
+                        original,
+                        CancellationToken.None);
+                }
+
+                _attachmentStore.CopyLocal(original, updated);
+            }
+
+            if (_closing || IsDisposed)
+            {
+                return;
+            }
+
+            button.Tag = updated;
+            button.ToolTip = updated.FileName + "\n点击打开 · 右键编辑或删除";
+            MarkDirty();
+            SaveNote();
+            ApplyEntryColors();
+            UpdateHint();
+            if (_dirty)
+            {
+                SetStatus("附件已在界面更新，但保存失败，未清理旧文件", error: true);
+                return;
+            }
+
+            if (!string.Equals(
+                updated.RelativePath,
+                original.RelativePath,
+                StringComparison.Ordinal))
+            {
+                if (!IsLocalAttachmentPathReferenced(original))
+                {
+                    _attachmentStore.DeleteLocal(original);
+                }
+
+                if (!IsRemoteAttachmentPathReferenced(original))
+                {
+                    QueueRemoteAttachmentDeletion(original);
+                }
+            }
+
+            if (importedAliasSource is not null
+                && !IsLocalAttachmentPathReferenced(importedAliasSource))
+            {
+                _attachmentStore.DeleteLocal(importedAliasSource);
+            }
+
+            SetStatus(
+                _webDav.IsConfigured && _webDav.AutoSync
+                    ? "已更新附件：" + updated.FileName + "，正在自动同步…"
+                    : "已更新附件：" + updated.FileName);
+            paragraph.BringIntoView();
+        }
+        catch (Exception ex) when (ex is AttachmentException
+            or WebDavException
+            or IOException
+            or UnauthorizedAccessException
+            or ArgumentException)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            SetStatus("编辑附件失败：" + ex.Message, error: true);
+            ShowSyncMessage(ex.Message, "编辑附件", MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _attachmentBusy = false;
+            if (!IsDisposed)
+            {
+                _attachButton.Enabled = true;
+                _editor.Focus();
+            }
+        }
+    }
+
+    private void DeleteAttachment(WpfButton button, WpfParagraph paragraph)
+    {
+        if (_attachmentBusy)
+        {
+            return;
+        }
+
+        if (_syncInProgress)
+        {
+            SetStatus("正在同步，请稍后再删除附件", error: true);
+            return;
+        }
+
+        if (button.Tag is not AttachmentRef attachment)
+        {
+            return;
+        }
+
+        var cloudHint = _webDav.IsConfigured
+            ? "\n已启用云同步时，云端文件会在下次成功同步后清理。"
+            : string.Empty;
+        if (!ConfirmAttachmentDeletion(attachment, cloudHint))
+        {
+            return;
+        }
+
+        var extraText = GetParagraphText(paragraph)
+            .Replace("\uFFFC", string.Empty)
+            .Trim();
+        var blocks = _editor.Document.Blocks;
+        WpfParagraph? preservedText = null;
+        if (extraText.Length > 0)
+        {
+            preservedText = new WpfParagraph(new WpfRun(extraText))
+            {
+                Margin = new WpfThickness(0),
+                Padding = new WpfThickness(0),
+            };
+            blocks.InsertAfter(paragraph, preservedText);
+        }
+
+        blocks.Remove(paragraph);
+        if (!blocks.OfType<WpfParagraph>().Any())
+        {
+            var empty = new WpfParagraph
+            {
+                Margin = new WpfThickness(0),
+                Padding = new WpfThickness(0),
+            };
+            blocks.Add(empty);
+        }
+
+        MarkDirty();
+        SaveNote();
+        ApplyEntryColors();
+        UpdateHint();
+        if (_dirty)
+        {
+            _editor.CaretPosition = preservedText?.ContentStart ?? _editor.Document.ContentEnd;
+            _editor.Focus();
+            SetStatus("附件已从界面移除，但保存失败，未清理附件文件", error: true);
+            return;
+        }
+
+        var remoteReferenced = IsRemoteAttachmentPathReferenced(attachment);
+        var localReferenced = IsLocalAttachmentPathReferenced(attachment);
+        if (!localReferenced)
+        {
+            _attachmentStore.DeleteLocal(attachment);
+        }
+
+        if (!remoteReferenced)
+        {
+            QueueRemoteAttachmentDeletion(attachment);
+        }
+
+        _editor.CaretPosition = preservedText?.ContentStart ?? _editor.Document.ContentEnd;
+        _editor.Focus();
+        SetStatus("已删除附件：" + attachment.FileName);
+    }
+
+    private bool ConfirmAttachmentDeletion(AttachmentRef attachment, string cloudHint)
+    {
+        var wasTopMost = TopMost;
+        _suppressDeactivate = true;
+        TopMost = false;
+        try
+        {
+            return MessageBox.Show(
+                this,
+                "删除附件「" + attachment.FileName + "」？\n\n"
+                + "这会从便签移除图标并清理本机缓存。" + cloudHint,
+                "删除附件",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            TopMost = wasTopMost;
+            Activate();
+            _editorElementHost.Focus();
+            _editor.Focus();
+        }
+    }
+
+    private bool IsLocalAttachmentPathReferenced(AttachmentRef attachment)
+    {
+        return AttachmentRef.FindAll(GetEditorText()).Any(
+            item => _attachmentStore.LocalPathsEqual(item, attachment));
+    }
+
+    private bool IsRemoteAttachmentPathReferenced(AttachmentRef attachment)
+    {
+        return AttachmentRef.FindAll(GetEditorText()).Any(
+            item => string.Equals(
+                item.RelativePath,
+                attachment.RelativePath,
+                StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void QueueRemoteAttachmentDeletion(AttachmentRef attachment)
+    {
+        if (!_webDav.IsConfigured)
+        {
+            return;
+        }
+
+        _webDav.QueueAttachmentDeletion(attachment.RelativePath);
+        SaveSettings();
+    }
+
     private void OpenWebDavSettings()
     {
         if (_syncInProgress)
@@ -1031,6 +1536,7 @@ internal sealed class NoteForm : Form
             if (connectionChanged)
             {
                 _webDav.PasswordProtected = protectedPassword ?? string.Empty;
+                _webDav.PendingAttachmentDeletions.Clear();
                 _webDav.ResetSyncState();
             }
         }
@@ -1100,7 +1606,7 @@ internal sealed class NoteForm : Form
 
         try
         {
-            var service = new WebDavSyncService(_webDav);
+            var service = new WebDavSyncService(_webDav, _attachmentStore);
             var allowConflictPrompt = manual || Visible || !_startHidden;
             var result = await service.SyncAsync(
                 localText,
@@ -1153,6 +1659,18 @@ internal sealed class NoteForm : Form
                     }
 
                     break;
+            }
+
+            if (!string.IsNullOrEmpty(result.Warning))
+            {
+                SetStatus(result.Warning, error: true);
+                if (manual)
+                {
+                    ShowSyncMessage(
+                        result.Warning,
+                        "附件同步",
+                        MessageBoxIcon.Warning);
+                }
             }
 
             SaveSettings();
@@ -1327,7 +1845,12 @@ internal sealed class NoteForm : Form
         var signatureBuilder = new StringBuilder();
         foreach (var paragraph in paragraphs)
         {
-            signatureBuilder.Append(GetParagraphText(paragraph)).Append('\u001F');
+            var attachment = GetAttachment(paragraph);
+            signatureBuilder
+                .Append(attachment?.Id ?? string.Empty)
+                .Append('\u001E')
+                .Append(GetParagraphText(paragraph))
+                .Append('\u001F');
         }
 
         signatureBuilder.Append(_dark ? 'd' : 'l');
@@ -1343,8 +1866,9 @@ internal sealed class NoteForm : Form
 
         foreach (var paragraph in paragraphs)
         {
-            var line = GetParagraphText(paragraph).Trim();
-            if (line.Length == 0)
+            var attachment = GetAttachment(paragraph);
+            var line = GetParagraphText(paragraph).Replace("\uFFFC", string.Empty).Trim();
+            if (line.Length == 0 && attachment is null)
             {
                 paragraph.Background = null;
                 paragraph.Margin = new WpfThickness(0);
@@ -1384,15 +1908,21 @@ internal sealed class NoteForm : Form
                 fontSize = _editor.FontSize;
             }
 
+            if (GetAttachment(paragraph) is not null)
+            {
+                maxWidth = Math.Max(maxWidth, 34);
+            }
+
             foreach (var line in GetParagraphText(paragraph).Split('\n'))
             {
-                if (line.Length == 0)
+                var visibleLine = line.Replace("\uFFFC", string.Empty);
+                if (visibleLine.Length == 0)
                 {
                     continue;
                 }
 
                 var formatted = new WpfFormattedText(
-                    line,
+                    visibleLine,
                     CultureInfo.CurrentUICulture,
                     WpfFlowDirection.LeftToRight,
                     typeface,
@@ -1440,11 +1970,18 @@ internal sealed class NoteForm : Form
         var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
         foreach (var line in normalized.Split('\n'))
         {
-            document.Blocks.Add(new WpfParagraph(new WpfRun(line))
+            if (AttachmentRef.TryParseLine(line, out var attachment))
             {
-                Margin = new WpfThickness(0),
-                Padding = new WpfThickness(0),
-            });
+                document.Blocks.Add(CreateAttachmentParagraph(attachment!));
+            }
+            else
+            {
+                document.Blocks.Add(new WpfParagraph(new WpfRun(line))
+                {
+                    Margin = new WpfThickness(0),
+                    Padding = new WpfThickness(0),
+                });
+            }
         }
 
         return document;
@@ -1452,12 +1989,35 @@ internal sealed class NoteForm : Form
 
     private string GetEditorText()
     {
-        var text = new WpfTextRange(_editor.Document.ContentStart, _editor.Document.ContentEnd)
-            .Text
-            .Replace("\r\n", "\n")
-            .Replace('\r', '\n');
+        var builder = new StringBuilder();
+        var paragraphs = _editor.Document.Blocks.OfType<WpfParagraph>().ToList();
+        for (var index = 0; index < paragraphs.Count; index++)
+        {
+            if (index > 0)
+            {
+                builder.Append('\n');
+            }
 
-        return text.EndsWith('\n') ? text[..^1] : text;
+            var paragraph = paragraphs[index];
+            var attachment = GetAttachment(paragraph);
+            if (attachment is not null)
+            {
+                builder.Append(attachment.ToMarker());
+                var extraText = GetParagraphText(paragraph)
+                    .Replace("\uFFFC", string.Empty)
+                    .Trim();
+                if (extraText.Length > 0)
+                {
+                    builder.Append('\n').Append(extraText);
+                }
+            }
+            else
+            {
+                builder.Append(GetParagraphText(paragraph));
+            }
+        }
+
+        return builder.ToString();
     }
 
     private void SetEditorText(string text)
@@ -1471,6 +2031,97 @@ internal sealed class NoteForm : Form
             .Text
             .Replace("\r\n", "\n")
             .Replace('\r', '\n');
+
+    private WpfParagraph CreateAttachmentParagraph(AttachmentRef attachment)
+    {
+        var icon = new WpfTextBlock
+        {
+            Text = "\uD83D\uDCCE",
+            FontFamily = new WpfFontFamily("Segoe UI Emoji"),
+            FontSize = 15,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+        };
+        var button = new WpfButton
+        {
+            Content = icon,
+            Tag = attachment,
+            ToolTip = attachment.FileName + "\n点击打开 · 右键编辑或删除",
+            Padding = new WpfThickness(2, 0, 2, 0),
+            Height = 22,
+            MinWidth = 26,
+            BorderThickness = new WpfThickness(0),
+            Background = WpfBrushes.Transparent,
+            Focusable = false,
+            Cursor = WpfCursors.Hand,
+        };
+        button.Click += (_, e) =>
+        {
+            e.Handled = true;
+            _ = OpenAttachmentAsync(attachment);
+        };
+
+        var paragraph = new WpfParagraph(new WpfInlineUIContainer(button))
+        {
+            Margin = new WpfThickness(0),
+            Padding = new WpfThickness(0),
+        };
+        button.ContextMenu = CreateAttachmentContextMenu(button, paragraph);
+        return paragraph;
+    }
+
+    private WpfContextMenu CreateAttachmentContextMenu(
+        WpfButton button,
+        WpfParagraph paragraph)
+    {
+        var menu = new WpfContextMenu();
+        var open = new WpfMenuItem { Header = "打开" };
+        var edit = new WpfMenuItem { Header = "编辑附件…" };
+        var delete = new WpfMenuItem { Header = "删除附件" };
+
+        open.Click += (_, _) =>
+        {
+            if (button.Tag is AttachmentRef attachment)
+            {
+                _ = OpenAttachmentAsync(attachment);
+            }
+        };
+        edit.Click += (_, _) => _ = EditAttachmentAsync(button, paragraph);
+        delete.Click += (_, _) => DeleteAttachment(button, paragraph);
+
+        menu.Items.Add(open);
+        menu.Items.Add(edit);
+        menu.Items.Add(new WpfSeparator());
+        menu.Items.Add(delete);
+        menu.Opened += (_, _) => ApplyAttachmentMenuTheme(menu);
+        return menu;
+    }
+
+    private void ApplyAttachmentMenuTheme(WpfContextMenu menu)
+    {
+        menu.Background = ToBrush(_palette.Paper);
+        menu.Foreground = ToBrush(_palette.Ink);
+        foreach (var item in menu.Items.OfType<WpfMenuItem>())
+        {
+            item.Foreground = ToBrush(_palette.Ink);
+            item.Background = ToBrush(_palette.Paper);
+        }
+    }
+
+    private static AttachmentRef? GetAttachment(WpfParagraph paragraph)
+    {
+        foreach (var inline in paragraph.Inlines)
+        {
+            if (inline is WpfInlineUIContainer container
+                && container.Child is WpfButton button
+                && button.Tag is AttachmentRef attachment)
+            {
+                return attachment;
+            }
+        }
+
+        return null;
+    }
 
     private void UpdateHint() =>
         _hint.Visible = GetEditorText().Length == 0 && !_editor.IsKeyboardFocusWithin;
