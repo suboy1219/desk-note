@@ -36,6 +36,10 @@ internal sealed class AttachmentEditDialog : Form
 
     public AttachmentEditDialog(AttachmentRef attachment, bool dark)
     {
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+
         _dark = dark;
         _paper = dark ? Color.FromArgb(30, 30, 34) : Color.FromArgb(251, 250, 247);
         _ink = dark ? Color.FromArgb(228, 228, 232) : Color.FromArgb(33, 33, 33);
@@ -54,7 +58,6 @@ internal sealed class AttachmentEditDialog : Form
         BackColor = _paper;
         ForeColor = _ink;
         Font = new Font("Microsoft YaHei UI", 9f);
-        AutoScaleMode = AutoScaleMode.Dpi;
 
         var title = CreateLabel("编辑附件", 16, 14, 468, 22, _ink, 11f);
         var nameLabel = CreateLabel("附件文件名", 16, 48, 468, 18, _ink, 9f);
@@ -70,7 +73,7 @@ internal sealed class AttachmentEditDialog : Form
         _name.SelectAll();
 
         var description = CreateLabel(
-            "只显示一个图标，替换文件会更新这一条附件，不会新增记录。\n"
+            "回形针旁显示附件名称，替换文件会更新此条记录。\n"
             + "大小 " + FormatSize(attachment.Size) + " · 扩展名会影响系统默认打开方式。",
             16,
             102,
@@ -121,6 +124,7 @@ internal sealed class AttachmentEditDialog : Form
             cancel,
         ]);
         ActiveControl = _name;
+        ResumeLayout(true);
     }
 
     public string FileNameSetting { get; private set; } = string.Empty;

@@ -142,6 +142,7 @@ internal sealed class NoteForm : Form
 
     public NoteForm(bool startHidden = false)
     {
+        SuspendLayout();
         _startHidden = startHidden;
 
         _appDirectory = Path.Combine(
@@ -152,6 +153,7 @@ internal sealed class NoteForm : Form
         _attachmentStore = new AttachmentStore(_appDirectory);
         LoadSettings();
 
+        AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "便签";
         Font = new Font("Microsoft YaHei UI", 10.5f);
@@ -169,6 +171,7 @@ internal sealed class NoteForm : Form
             FontFamily = new WpfFontFamily("Microsoft YaHei UI"),
             FontSize = 14,
             AcceptsTab = true,
+            IsDocumentEnabled = true,
             VerticalScrollBarVisibility = WpfScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = WpfScrollBarVisibility.Auto,
             Document = CreateDocument(string.Empty),
@@ -318,8 +321,8 @@ internal sealed class NoteForm : Form
         _footer = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = 26,
-            Padding = new Padding(12, 0, 6, 0),
+            Height = 30,
+            Padding = new Padding(12, 2, 6, 2),
         };
         _footer.Controls.Add(_status);
         _footer.Controls.Add(_themeButton);
@@ -384,6 +387,7 @@ internal sealed class NoteForm : Form
             }
         };
         UpdateHotkeyUi();
+        ResumeLayout(true);
     }
 
     protected override void Dispose(bool disposing)
@@ -409,11 +413,45 @@ internal sealed class NoteForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        UpdateFooterLayout();
         LoadNote();
 
         if (_webDav.IsConfigured && _webDav.AutoSync)
         {
             BeginInvoke((Action)(() => _ = SyncNowAsync(manual: false)));
+        }
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        // Child fonts and bounds finish scaling after the form receives this event.
+        BeginInvoke((Action)UpdateFooterLayout);
+    }
+
+    private void UpdateFooterLayout()
+    {
+        _footer.SuspendLayout();
+        try
+        {
+            var height = LogicalToDeviceUnits(26);
+            foreach (var (button, minWidth) in new[]
+            {
+                (_themeButton, 58), (_hotkeyButton, 62),
+                (_syncButton, 62), (_attachButton, 48),
+            })
+            {
+                var text = TextRenderer.MeasureText(button.Text, button.Font,
+                    Size.Empty, TextFormatFlags.SingleLine);
+                button.Width = Math.Max(LogicalToDeviceUnits(minWidth),
+                    text.Width + LogicalToDeviceUnits(12));
+                height = Math.Max(height, text.Height + LogicalToDeviceUnits(8));
+            }
+            _footer.Height = height + _footer.Padding.Vertical;
+        }
+        finally
+        {
+            _footer.ResumeLayout(true);
         }
     }
 
@@ -1847,7 +1885,7 @@ internal sealed class NoteForm : Form
         {
             var attachment = GetAttachment(paragraph);
             signatureBuilder
-                .Append(attachment?.Id ?? string.Empty)
+                .Append(attachment?.ToMarker() ?? string.Empty)
                 .Append('\u001E')
                 .Append(GetParagraphText(paragraph))
                 .Append('\u001F');
@@ -1910,7 +1948,14 @@ internal sealed class NoteForm : Form
 
             if (GetAttachment(paragraph) is not null)
             {
-                maxWidth = Math.Max(maxWidth, 34);
+                foreach (var container in paragraph.Inlines.OfType<WpfInlineUIContainer>())
+                {
+                    if (container.Child is WpfButton attachmentButton)
+                    {
+                        attachmentButton.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+                        maxWidth = Math.Max(maxWidth, attachmentButton.DesiredSize.Width);
+                    }
+                }
             }
 
             foreach (var line in GetParagraphText(paragraph).Split('\n'))
@@ -2034,17 +2079,23 @@ internal sealed class NoteForm : Form
 
     private WpfParagraph CreateAttachmentParagraph(AttachmentRef attachment)
     {
-        var icon = new WpfTextBlock
+        var caption = new WpfTextBlock
         {
-            Text = "\uD83D\uDCCE",
-            FontFamily = new WpfFontFamily("Segoe UI Emoji"),
-            FontSize = 15,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            FontFamily = new WpfFontFamily("Microsoft YaHei UI"),
+            FontSize = 14,
+            TextWrapping = System.Windows.TextWrapping.NoWrap,
             VerticalAlignment = System.Windows.VerticalAlignment.Center,
         };
+        caption.Inlines.Add(new WpfRun("\uD83D\uDCCE ")
+        {
+            FontFamily = new WpfFontFamily("Segoe UI Emoji"),
+            FontSize = 15,
+        });
+        var fileName = new WpfRun();
+        caption.Inlines.Add(fileName);
         var button = new WpfButton
         {
-            Content = icon,
+            Content = caption,
             Tag = attachment,
             ToolTip = attachment.FileName + "\n点击打开 · 右键编辑或删除",
             Padding = new WpfThickness(2, 0, 2, 0),
@@ -2055,10 +2106,19 @@ internal sealed class NoteForm : Form
             Focusable = false,
             Cursor = WpfCursors.Hand,
         };
+        fileName.SetBinding(WpfRun.TextProperty,
+            new System.Windows.Data.Binding("Tag.FileName")
+            {
+                Source = button,
+                Mode = System.Windows.Data.BindingMode.OneWay,
+            });
         button.Click += (_, e) =>
         {
             e.Handled = true;
-            _ = OpenAttachmentAsync(attachment);
+            if (button.Tag is AttachmentRef current)
+            {
+                _ = OpenAttachmentAsync(current);
+            }
         };
 
         var paragraph = new WpfParagraph(new WpfInlineUIContainer(button))
@@ -2066,6 +2126,8 @@ internal sealed class NoteForm : Form
             Margin = new WpfThickness(0),
             Padding = new WpfThickness(0),
         };
+        button.SetBinding(WpfButton.ForegroundProperty,
+            new System.Windows.Data.Binding(nameof(WpfParagraph.Foreground)) { Source = paragraph });
         button.ContextMenu = CreateAttachmentContextMenu(button, paragraph);
         return paragraph;
     }

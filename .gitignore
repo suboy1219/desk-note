@@ -2,3 +2,8 @@ bin/
 obj/
 dist/
 *.user
+android/.gradle/
+android/**/build/
+android/local.properties
+*.keystore
+*.jks

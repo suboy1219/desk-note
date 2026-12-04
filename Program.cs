@@ -16,8 +16,7 @@ internal static class Program
             return;
         }
 
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
+        ApplicationConfiguration.Initialize();
 
         var startHidden = args.Any(a =>
             string.Equals(a, "--startup", StringComparison.OrdinalIgnoreCase) ||

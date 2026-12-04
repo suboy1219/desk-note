@@ -18,6 +18,10 @@ internal sealed class SyncConflictDialog : Form
         DateTimeOffset? remoteLastModified,
         bool dark)
     {
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+
         _dark = dark;
         _paper = dark ? Color.FromArgb(30, 30, 34) : Color.FromArgb(251, 250, 247);
         _ink = dark ? Color.FromArgb(228, 228, 232) : Color.FromArgb(33, 33, 33);
@@ -36,7 +40,6 @@ internal sealed class SyncConflictDialog : Form
         BackColor = _paper;
         ForeColor = _ink;
         Font = new Font("Microsoft YaHei UI", 9f);
-        AutoScaleMode = AutoScaleMode.Dpi;
 
         var title = CreateLabel("本地和远端都有修改", 16, 14, 628, 22, _ink, 11f);
         var description = CreateLabel(
@@ -96,6 +99,7 @@ internal sealed class SyncConflictDialog : Form
             later,
         ]);
         ActiveControl = later;
+        ResumeLayout(true);
     }
 
     public ConflictResolution Resolution { get; private set; } = ConflictResolution.Cancel;

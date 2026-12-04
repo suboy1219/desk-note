@@ -27,6 +27,10 @@ internal sealed class WebDavSettingsDialog : Form
 
     public WebDavSettingsDialog(WebDavSettings settings, string password, bool dark)
     {
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+
         _dark = dark;
         _paper = dark ? Color.FromArgb(30, 30, 34) : Color.FromArgb(251, 250, 247);
         _ink = dark ? Color.FromArgb(228, 228, 232) : Color.FromArgb(33, 33, 33);
@@ -43,11 +47,10 @@ internal sealed class WebDavSettingsDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(540, 398);
+        ClientSize = new Size(540, 406);
         BackColor = _paper;
         ForeColor = _ink;
         Font = new Font("Microsoft YaHei UI", 9f);
-        AutoScaleMode = AutoScaleMode.Dpi;
 
         var title = CreateLabel("WebDAV 云同步", 16, 14, 508, 22, _ink, 11f);
         var subtitle = CreateLabel(
@@ -96,7 +99,7 @@ internal sealed class WebDavSettingsDialog : Form
             16,
             284,
             508,
-            30,
+            38,
             _muted,
             8.5f);
         securityHint.AutoEllipsis = false;
@@ -104,16 +107,16 @@ internal sealed class WebDavSettingsDialog : Form
         _status = CreateLabel(
             settings.Enabled ? "填写后点击「测试连接」确认。" : "勾选「启用 WebDAV 云同步」后才会同步。",
             16,
-            318,
+            326,
             508,
             30,
             _muted,
             9f);
         _status.AutoEllipsis = false;
 
-        _testButton = CreateButton("测试连接", 16, 352, 110, _paper, _ink, _hover);
-        _cancelButton = CreateButton("取消", 356, 352, 72, _paper, _ink, _hover);
-        _saveButton = CreateButton("保存", 436, 352, 88, _paper, _ink, _hover);
+        _testButton = CreateButton("测试连接", 16, 360, 110, _paper, _ink, _hover);
+        _cancelButton = CreateButton("取消", 356, 360, 72, _paper, _ink, _hover);
+        _saveButton = CreateButton("保存", 436, 360, 88, _paper, _ink, _hover);
 
         _enabled.CheckedChanged += (_, _) => UpdateEnabledState();
         _testButton.Click += async (_, _) => await TestConnectionAsync();
@@ -143,6 +146,7 @@ internal sealed class WebDavSettingsDialog : Form
         ]);
 
         UpdateEnabledState();
+        ResumeLayout(true);
     }
 
     public bool EnabledSetting { get; private set; }
@@ -345,16 +349,49 @@ internal sealed class WebDavSettingsDialog : Form
 
     private CheckBox CreateCheckBox(string text, int x, int y, int width, bool isChecked)
     {
-        return new CheckBox
+        return new ThemedCheckBox(_muted)
         {
             Text = text,
             Bounds = new Rectangle(x, y, width, 24),
             Checked = isChecked,
             BackColor = _paper,
             ForeColor = _ink,
-            FlatStyle = FlatStyle.Flat,
+            FlatStyle = FlatStyle.Standard,
             UseVisualStyleBackColor = false,
         };
+    }
+
+    private sealed class ThemedCheckBox : CheckBox
+    {
+        private readonly Color _disabledForeColor;
+
+        public ThemedCheckBox(Color disabledForeColor)
+        {
+            _disabledForeColor = disabledForeColor;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Enabled)
+            {
+                base.OnPaint(e);
+                return;
+            }
+
+            // WinForms' default disabled text can be black on a dark background.
+            e.Graphics.Clear(BackColor);
+            var state = Checked
+                ? System.Windows.Forms.VisualStyles.CheckBoxState.CheckedDisabled
+                : System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedDisabled;
+            var glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, state);
+            CheckBoxRenderer.DrawCheckBox(e.Graphics,
+                new Point(0, (ClientSize.Height - glyph.Height) / 2), state);
+            var textLeft = glyph.Width + LogicalToDeviceUnits(4);
+            TextRenderer.DrawText(e.Graphics, Text, Font,
+                new Rectangle(textLeft, 0, Math.Max(0, ClientSize.Width - textLeft), ClientSize.Height),
+                _disabledForeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
     }
 
     private Button CreateButton(

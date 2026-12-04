@@ -18,7 +18,7 @@ A quiet Windows desktop notepad. Press `Alt+F3` (customizable), capture a though
 - **Stay focused**: switching to another app removes the always-on-top state and moves the note behind other windows. No taskbar button during normal use.
 - **System tray**: click the tray icon to show the note, or right-click to show, hide, or exit the app.
 - **Automatic saving**: saves about 0.6 seconds after typing stops, and on focus loss or exit.
-- **Image and file attachments**: click **附件** at the bottom right to choose an image or any file. Each attachment appears as one paperclip icon and opens in the system default app. Right-click the icon to rename it, replace the file, or delete it. Attachments upload and download with WebDAV automatically, up to 100 MB per file.
+- **Image and file attachments**: click **附件** at the bottom right to choose an image or any file. Each attachment shows a paperclip icon and its filename and opens in the system default app. Right-click the icon to rename it, replace the file, or delete it. Attachments upload and download with WebDAV automatically, up to 100 MB per file.
 - **Optional WebDAV sync**: sync `note.txt` and attachments to Jianguoyun, Nextcloud, Synology, and other WebDAV services. It syncs on launch and after saves, supports `Ctrl+Shift+S` for manual sync, and shows a side-by-side conflict prompt.
 - **Light and dark themes**: use `Ctrl+T` or the bottom-right button; your preference is remembered.
 - **Simple editing**: multiline plain text, tabs, no auto-wrap (long lines scroll horizontally), and a resizable window, with a minimum size of 300 × 220.
@@ -141,7 +141,7 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 ## Limitations
 
 - The note body is plain text; attachments are separate icon entries, without image previews, rich text, or multiple pages.
-- This release only supports Windows 10 / 11 x64. There is no mobile client or mobile web UI yet; image/file picking and automatic sync on phones require a separate mobile entry point.
+- The desktop app supports Windows 10 / 11 x64. The native Android client in [`android/`](android/README.md) supports Android 8.0+, autosave, attachments and compatible WebDAV sync. Build a signed APK with `pwsh -File android/build-apk.ps1`; output is in `dist/android/`. Android does not provide the Windows global hotkey, tray or persistent background sync. There is no iOS or web client.
 - WebDAV sync supports Basic authentication and `note.txt` plus an attachment directory; it does not provide real-time multi-device collaboration or history.
 - If another app uses the default `Alt+F3`, click the **快捷键** button at the bottom right to choose another combination.
 - Documentation is available in Chinese and English; the app's buttons and messages are currently in Chinese.

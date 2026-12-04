@@ -14,6 +14,10 @@ internal sealed class HotkeyDialog : Form
 
     public HotkeyDialog(uint modifiers, uint key, bool dark)
     {
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+
         _modifiers = modifiers;
         _keyCode = key;
         _dark = dark;
@@ -100,6 +104,7 @@ internal sealed class HotkeyDialog : Form
         AcceptButton = saveButton;
 
         Controls.AddRange([title, _display, _message, defaultButton, cancelButton, saveButton]);
+        ResumeLayout(true);
     }
 
     public uint Modifiers => _modifiers;

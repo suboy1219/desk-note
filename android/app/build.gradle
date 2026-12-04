@@ -1,0 +1,41 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'com.suboy.desknote'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.suboy.desknote'
+        minSdk 26
+        targetSdk 36
+        versionCode 10402
+        versionName '1.4.2'
+        testInstrumentationRunner 'com.suboy.desknote.StartupSmokeTest'
+    }
+    signingConfigs {
+        localRelease {
+            if (System.getenv('DESKNOTE_SIGNING_STORE')) {
+                storeFile file(System.getenv('DESKNOTE_SIGNING_STORE'))
+                storePassword System.getenv('DESKNOTE_SIGNING_PASSWORD')
+                keyAlias 'desknote'
+                keyPassword System.getenv('DESKNOTE_SIGNING_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('DESKNOTE_SIGNING_STORE')) signingConfig signingConfigs.localRelease
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { buildConfig true }
+}
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+}
