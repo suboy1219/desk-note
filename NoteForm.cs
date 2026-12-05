@@ -856,23 +856,41 @@ internal sealed class NoteForm : Form
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-            var json = JsonSerializer.Serialize(
-                new AppSettings
-                {
-                    Theme = _dark ? "dark" : "light",
-                    HotkeyModifiers = _hotkeyModifiers,
-                    HotkeyKey = _hotkeyKey,
-                    WebDav = _webDav,
-                },
-                new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_settingsPath, json);
+            WriteSettings();
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
             _status.ForeColor = Color.FromArgb(196, 92, 78);
             _status.Text = "保存设置失败：" + ex.Message;
         }
+    }
+
+    private void PersistSyncSettings()
+    {
+        if (InvokeRequired)
+        {
+            Invoke(new Action(PersistSyncSettings));
+            return;
+        }
+
+        // Unlike the UI save, failure must stop publication before cleanup work can be lost.
+        WriteSettings();
+    }
+
+    private void WriteSettings()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+        var json = JsonSerializer.Serialize(
+            new AppSettings
+            {
+                Theme = _dark ? "dark" : "light",
+                HotkeyModifiers = _hotkeyModifiers,
+                HotkeyKey = _hotkeyKey,
+                WebDav = _webDav,
+            },
+            new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(_settingsPath + ".tmp", json);
+        File.Move(_settingsPath + ".tmp", _settingsPath, overwrite: true);
     }
 
     private void ToggleWindow()
@@ -1490,7 +1508,7 @@ internal sealed class NoteForm : Form
             item => string.Equals(
                 item.RelativePath,
                 attachment.RelativePath,
-                StringComparison.OrdinalIgnoreCase));
+                StringComparison.Ordinal));
     }
 
     private void QueueRemoteAttachmentDeletion(AttachmentRef attachment)
@@ -1644,7 +1662,7 @@ internal sealed class NoteForm : Form
 
         try
         {
-            var service = new WebDavSyncService(_webDav, _attachmentStore);
+            var service = new WebDavSyncService(_webDav, _attachmentStore, PersistSyncSettings);
             var allowConflictPrompt = manual || Visible || !_startHidden;
             var result = await service.SyncAsync(
                 localText,

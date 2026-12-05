@@ -69,6 +69,7 @@ Behavior:
 - The remote side stores a UTF-8 plain-text `note.txt` (2 MB limit) and an `attachments/` directory next to it. Each attachment is limited to 100 MB.
 - Each line of `note.txt` is still one entry; attachment entries use a dedicated marker in the same file. Attachment bodies are content-addressed, verified during sync, and missing copies are downloaded automatically.
 - Right-click an icon to rename, replace, or delete it. Deletion removes the local cache immediately and removes the old remote file after the note syncs successfully. Failed cloud cleanup is queued and retried on the next sync.
+- Sync also detects attachment references removed directly from the note. Cleanup rechecks the remote note and pauses if another device has changed it; referenced files are retained. Orphans left by older versions and already absent from the remote note are not scanned or deleted automatically.
 - The password is encrypted with Windows DPAPI and can only be decrypted by the current Windows user. Re-enter it after moving to another PC or Windows user.
 - Public addresses must use HTTPS. HTTP for localhost or a LAN address shows a security warning.
 
@@ -104,6 +105,12 @@ Requires Windows and the .NET 10 SDK.
 git clone https://github.com/suboy1219/desk-note.git
 cd desk-note
 dotnet build DeskNote.csproj -c Release
+```
+
+Run sync regression checks against a local mock WebDAV server:
+
+```powershell
+dotnet run --project tests/SyncTests/SyncTests.csproj -c Release
 ```
 
 Standalone build, including the runtime:

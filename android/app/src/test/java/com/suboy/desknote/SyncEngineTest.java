@@ -111,4 +111,87 @@ public class SyncEngineTest {
         catch (IOException expected) { assertTrue(expected.getMessage().contains("UTF-8")); }
         assertEquals(1,server.getRequestCount());
     }
+    private NoteData.Attachment attachment(String name) throws Exception {
+        byte[] content = NoteData.utf8("图片内容");
+        NoteData.Attachment a = new NoteData.Attachment(NoteData.hash("图片内容"), content.length, name, 0, 0);
+        File file = a.localFile(temp.getRoot()); file.getParentFile().mkdirs(); Files.write(file.toPath(), content);
+        return a;
+    }
+    private void note(String text) { server.enqueue(new MockResponse().setBody(text).setHeader("ETag", "\"note\"")); }
+    private void ok(int code) { server.enqueue(new MockResponse().setResponseCode(code)); }
+    @Test public void deletesRemovedImageOnlyAfterNoteWasPublished() throws Exception {
+        NoteData.Attachment a = attachment("旅行 照片.png");
+        note(a.marker()); ok(204); note(""); ok(204);
+        SyncEngine.Result result = engine.sync("", NoteData.hash(a.marker()), null, null);
+        assertEquals(SyncEngine.Action.UPLOAD, result.action); assertNull(result.warning);
+        assertEquals("GET", server.takeRequest().getMethod());
+        assertEquals("PUT", server.takeRequest().getMethod());
+        assertEquals("GET", server.takeRequest().getMethod());
+        RecordedRequest delete = server.takeRequest(); assertEquals("DELETE", delete.getMethod());
+        assertEquals(server.url("/dav/DeskNote/" + a.relativePath()).encodedPath(), delete.getPath());
+    }
+    @Test public void failedCleanupRetriesAfterEngineRestartEvenWhenNoteIsUnchanged() throws Exception {
+        NoteData.Attachment a = attachment("旧图.png");
+        note(a.marker()); ok(204); note(""); ok(503);
+        assertNotNull(engine.sync("", NoteData.hash(a.marker()), null, null).warning);
+        engine = new SyncEngine(new SyncEngine.Config(server.url("/dav/DeskNote/note.txt").toString(), "user", "secret"), temp.getRoot());
+        note(""); note(""); ok(404);
+        assertNull(engine.sync("", NoteData.hash(""), null, null).warning);
+        for (int i=0; i<4; i++) server.takeRequest();
+        assertEquals("GET", server.takeRequest().getMethod()); assertEquals("GET", server.takeRequest().getMethod());
+        assertEquals("DELETE", server.takeRequest().getMethod());
+        note(""); assertNull(engine.sync("", NoteData.hash(""), null, null).warning);
+        assertEquals(8, server.getRequestCount());
+    }
+    @Test public void failedPublicationNeverDeletesAndRestoredReferenceCancelsCleanup() throws Exception {
+        NoteData.Attachment a = attachment("图片.png");
+        note(a.marker()); ok(412);
+        try { engine.sync("", NoteData.hash(a.marker()), null, null); fail(); } catch (IOException expected) { }
+        assertEquals(2, server.getRequestCount());
+        note(a.marker()); ok(200);
+        assertNull(engine.sync(a.marker(), NoteData.hash(a.marker()), null, null).warning);
+        assertEquals(4, server.getRequestCount()); // GET note + HEAD attachment; no DELETE.
+    }
+    @Test public void newerRemoteNoteDefersDeletion() throws Exception {
+        NoteData.Attachment a = attachment("图片.png");
+        note(a.marker()); ok(204); note(a.marker());
+        assertNotNull(engine.sync("", NoteData.hash(a.marker()), null, null).warning);
+        assertEquals(3, server.getRequestCount());
+        note(a.marker());
+        assertEquals(SyncEngine.Action.CONFLICT, engine.sync("本地修改", NoteData.hash(""), null, null).action);
+        assertEquals(4, server.getRequestCount());
+    }
+    @Test public void renameUploadsNewFileBeforePublishingAndDeletingOldFile() throws Exception {
+        NoteData.Attachment old = attachment("旧名.png"), renamed = attachment("新名.png");
+        note(old.marker()); ok(404); ok(201); ok(204); note(renamed.marker()); ok(204);
+        assertNull(engine.sync(renamed.marker(), NoteData.hash(old.marker()), null, null).warning);
+        assertEquals("GET", server.takeRequest().getMethod()); assertEquals("HEAD", server.takeRequest().getMethod());
+        RecordedRequest file = server.takeRequest(); assertEquals("PUT", file.getMethod());
+        assertTrue(file.getPath().contains("a_%E6%96%B0%E5%90%8D.png"));
+        assertEquals("PUT", server.takeRequest().getMethod()); assertEquals("GET", server.takeRequest().getMethod());
+        assertTrue(server.takeRequest().getPath().contains("a_%E6%97%A7%E5%90%8D.png"));
+    }
+    @Test public void duplicateReferenceKeepsSharedFile() throws Exception {
+        NoteData.Attachment a = attachment("图片.png"); String old = a.marker() + "\n" + a.marker();
+        note(old); ok(200); ok(204);
+        assertNull(engine.sync(a.marker(), NoteData.hash(old), null, null).warning);
+        assertEquals(3, server.getRequestCount());
+    }
+    @Test public void pendingCleanupIsIsolatedByNoteAndAccount() throws Exception {
+        NoteData.Attachment a = attachment("图片.png");
+        note(a.marker()); ok(204); note(""); ok(503);
+        assertNotNull(engine.sync("", NoteData.hash(a.marker()), null, null).warning);
+        for (String[] identity : new String[][]{{"other.txt", "user"}, {"note.txt", "other-user"}}) {
+            SyncEngine other = new SyncEngine(new SyncEngine.Config(server.url("/dav/DeskNote/"+identity[0]).toString(),identity[1],"secret"),temp.getRoot());
+            note(""); assertNull(other.sync("", "", null, null).warning);
+        }
+        assertEquals(6, server.getRequestCount());
+    }
+    @Test public void invalidJournalPathsCannotDeleteOutsideAttachmentFiles() throws Exception {
+        String url = server.url("/dav/DeskNote/note.txt").toString();
+        File journal = new File(temp.getRoot(), ".pending-deletions-" + NoteData.hash(url + "\nuser"));
+        NoteData.writeAtomic(journal, NoteData.utf8("../note.txt\nattachments/"+"a".repeat(64)+"/a_../../note.txt\n"));
+        note(""); assertNull(engine.sync("", "", null, null).warning);
+        assertEquals(1, server.getRequestCount());
+    }
 }

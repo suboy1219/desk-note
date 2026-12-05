@@ -189,7 +189,7 @@ public final class MainActivity extends Activity {
                             store.save(result.text); savedText = result.text; setNote(savedText);
                         }
                         if (!store.prefs.edit().putString("baseHash", NoteData.hash(result.text)).commit()) throw new IOException("同步状态保存失败");
-                        message(result.action == SyncEngine.Action.UPLOAD ? "已上传" : result.action == SyncEngine.Action.DOWNLOAD ? "已下载" : "已是最新");
+                        message(result.warning != null ? result.warning : result.action == SyncEngine.Action.UPLOAD ? "已上传" : result.action == SyncEngine.Action.DOWNLOAD ? "已下载" : "已是最新");
                         if (queuedSync) { queuedSync = false; handler.post(syncTask); }
                     } catch (Exception e) { message("同步后保存失败：" + friendly(e)); }
                 });

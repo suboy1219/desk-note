@@ -44,6 +44,10 @@
 
 Android 客户端源码位于 [`android/`](android/README.md)，支持 Android 8.0 及以上的便签自动保存、附件和 WebDAV 同步。运行 `pwsh -File android/build-apk.ps1` 可生成签名 APK，输出到 `dist/android/`。手机与电脑使用同一个 WebDAV `note.txt` 地址即可同步。
 
+## 鸿蒙原生版
+
+ArkTS / ArkUI 客户端源码位于 [`harmony/`](harmony/README.md)，提供自动保存、附件、亮暗主题和 WebDAV 同步。运行 `pwsh -File harmony/build-hap.ps1 -Install` 可构建签名 HAP 并安装到已授权的 USB 设备，输出到 `dist/harmony/`。详情及当前功能范围见鸿蒙版说明。
+
 ## 快捷键
 
 | 快捷键 | 操作 |
@@ -73,6 +77,7 @@ Android 客户端源码位于 [`android/`](android/README.md)，支持 Android 8
 - 远端保存一个 UTF-8 纯文本 `note.txt`（上限 2 MB），以及同目录下的 `attachments/` 附件目录；附件单文件上限 100 MB。
 - 每一行 `note.txt` 仍是一条记录，附件条目以专用标记保存在同一文件中；附件文件按内容哈希存放，同步时校验并自动补齐缺失副本。
 - 右键图标可以编辑名称、替换文件或删除；删除会立即清理本机缓存，并在便签成功同步后清理云端旧文件。若云端清理失败，会保留待清理记录并在下次同步重试。
+- 同步也会识别直接从正文删除的附件引用，清理前重新检查远端便签；其他设备已修改时暂缓清理，仍被引用的文件会保留。旧版本遗留且已不在远端便签中的附件不会被自动扫描删除。
 - 密码使用 Windows DPAPI 加密，只能由当前 Windows 用户解密；换电脑或换用户后需要重新输入。
 - 公网地址必须使用 HTTPS；本机或局域网 HTTP 地址会显示安全提示。
 
@@ -108,6 +113,12 @@ Android 客户端源码位于 [`android/`](android/README.md)，支持 Android 8
 git clone https://github.com/suboy1219/desk-note.git
 cd desk-note
 dotnet build DeskNote.csproj -c Release
+```
+
+同步回归检查（使用本机模拟 WebDAV，不连接真实账号）：
+
+```powershell
+dotnet run --project tests/SyncTests/SyncTests.csproj -c Release
 ```
 
 完整包（包含运行时）：

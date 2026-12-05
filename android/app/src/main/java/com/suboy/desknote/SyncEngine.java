@@ -17,7 +17,7 @@ final class SyncEngine {
         }
     }
     static final class Result {
-        final Action action; final String text, remoteText, remoteFingerprint;
+        final Action action; final String text, remoteText, remoteFingerprint; String warning;
         Result(Action action, String text, Remote remote) throws Exception {
             this.action = action; this.text = text; remoteText = remote == null ? "" : remote.text;
             remoteFingerprint = fingerprint(remote);
@@ -70,8 +70,58 @@ final class SyncEngine {
         if (action == Action.CONFLICT) return new Result(action, local, remote);
         String selected = action == Action.DOWNLOAD && remote != null ? remote.text : local;
         ensureAttachments(selected, action != Action.DOWNLOAD);
-        if (action == Action.UPLOAD) uploadNote(selected, remote);
-        return new Result(action, selected, remote);
+        File journal = new File(files, ".pending-deletions-" + NoteData.hash(config.uri + "\n" + config.user));
+        Set<String> pending = loadDeletions(journal);
+        if (action == Action.UPLOAD) {
+            // Persist before publishing: a crash or failed DELETE must not lose cleanup work.
+            if (remote != null) {
+                Set<String> retained = attachmentPaths(selected);
+                for (String path : attachmentPaths(remote.text)) if (!retained.contains(path)) pending.add(path);
+                saveDeletions(journal, pending);
+            }
+            uploadNote(selected, remote);
+        }
+        Result result = new Result(action, selected, remote);
+        try { cleanupAttachments(selected, journal, pending); }
+        catch (Exception e) { result.warning = "便签已同步，云端附件清理未完成，下次同步重试：" + e.getMessage(); }
+        return result;
+    }
+    private static Set<String> attachmentPaths(String text) {
+        Set<String> paths = new LinkedHashSet<>();
+        for (NoteData.Attachment attachment : NoteData.attachments(text)) paths.add(attachment.relativePath());
+        return paths;
+    }
+    private static boolean safeDeletionPath(String path) {
+        String[] parts = path.split("/", -1);
+        return parts.length == 3 && parts[0].equals("attachments") && parts[1].matches("[0-9a-f]{64}")
+            && parts[2].startsWith("a_") && parts[2].substring(2).equals(NoteData.safeName(parts[2].substring(2)));
+    }
+    private static Set<String> loadDeletions(File journal) throws IOException {
+        Set<String> pending = new LinkedHashSet<>();
+        if (journal.exists()) {
+            for (String path : Files.readAllLines(journal.toPath(), StandardCharsets.UTF_8))
+                if (safeDeletionPath(path)) pending.add(path);
+        }
+        return pending;
+    }
+    private static void saveDeletions(File journal, Set<String> pending) throws IOException {
+        if (pending.isEmpty()) { Files.deleteIfExists(journal.toPath()); return; }
+        NoteData.writeAtomic(journal, NoteData.utf8(String.join("\n", pending)));
+    }
+    private void cleanupAttachments(String selected, File journal, Set<String> pending) throws Exception {
+        pending.removeAll(attachmentPaths(selected));
+        saveDeletions(journal, pending);
+        for (String path : new ArrayList<>(pending)) {
+            // Recheck the note before each deletion, including retries from a previous process.
+            Remote current = downloadNote();
+            if (current == null || !current.text.equals(selected))
+                throw new IOException("远端便签已变化，请再次同步");
+            Connection c = connect(child(path), "DELETE");
+            try { if (c.getResponseCode() != 404) requireSuccess(c); }
+            finally { c.disconnect(); }
+            pending.remove(path);
+            saveDeletions(journal, pending);
+        }
     }
     void test() throws Exception { downloadNote(); }
     private static String fingerprint(Remote remote) throws Exception { return remote == null ? "missing" : NoteData.hash(remote.text); }

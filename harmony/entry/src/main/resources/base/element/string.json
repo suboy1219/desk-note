@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "便签"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "便签"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "便签"
+    }
+  ]
+}

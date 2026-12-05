@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "com.suboy.desknote",
+    "vendor": "suboy",
+    "versionCode": 10402,
+    "versionName": "1.4.2",
+    "icon": "$media:note_icon",
+    "label": "$string:app_name"
+  }
+}

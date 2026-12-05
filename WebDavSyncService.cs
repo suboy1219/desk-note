@@ -37,11 +37,13 @@ internal sealed class WebDavSyncService
 {
     private readonly WebDavSettings _settings;
     private readonly AttachmentStore _attachments;
+    private readonly Action? _persistSettings;
 
-    public WebDavSyncService(WebDavSettings settings, AttachmentStore attachments)
+    public WebDavSyncService(WebDavSettings settings, AttachmentStore attachments, Action? persistSettings = null)
     {
         _settings = settings;
         _attachments = attachments;
+        _persistSettings = persistSettings;
     }
 
     public async Task<WebDavSyncResult> SyncAsync(
@@ -323,7 +325,7 @@ internal sealed class WebDavSyncService
 
         var referencedPaths = AttachmentRef.FindAll(canonicalText)
             .Select(attachment => attachment.RelativePath)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .ToHashSet(StringComparer.Ordinal);
         var failures = new List<string>();
 
         for (var index = _settings.PendingAttachmentDeletions.Count - 1; index >= 0; index--)
@@ -338,6 +340,14 @@ internal sealed class WebDavSyncService
 
             try
             {
+                var current = await client.DownloadAsync(cancellationToken).ConfigureAwait(false);
+                if (current is null
+                    || !string.Equals(Canonicalize(current.Text), canonicalText, StringComparison.Ordinal))
+                {
+                    failures.Add("远端便签已变化，请再次同步");
+                    break;
+                }
+
                 await client
                     .DeleteFileAsync(relativePath, cancellationToken)
                     .ConfigureAwait(false);
@@ -361,20 +371,20 @@ internal sealed class WebDavSyncService
 
     private static bool IsSafeAttachmentDeletionPath(string relativePath)
     {
-        if (!relativePath.StartsWith("attachments/", StringComparison.Ordinal)
-            || relativePath.Contains("..", StringComparison.Ordinal)
-            || relativePath.Contains('\\')
-            || relativePath.Contains(':'))
+        var segments = relativePath.Split('/');
+        if (segments.Length != 3
+            || !string.Equals(segments[0], "attachments", StringComparison.Ordinal)
+            || segments[1].Length != 64
+            || !segments[1].All(char.IsAsciiHexDigit)
+            || !segments[2].StartsWith("a_", StringComparison.Ordinal))
         {
             return false;
         }
 
-        var segments = relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return segments.Length == 3
-            && string.Equals(segments[0], "attachments", StringComparison.Ordinal)
-            && segments[1].Length == 64
-            && segments[1].All(char.IsAsciiHexDigit)
-            && segments[2].StartsWith("a_", StringComparison.Ordinal);
+        return string.Equals(
+            AttachmentRef.Create(segments[1], 0, segments[2][2..]).RelativePath,
+            relativePath,
+            StringComparison.Ordinal);
     }
 
     private async Task EnsureAttachmentAvailableAsync(
@@ -494,6 +504,27 @@ internal sealed class WebDavSyncService
         RemoteNote? remote,
         CancellationToken cancellationToken)
     {
+        // Include removals made with the keyboard, as well as the attachment context menu.
+        // Persist before publishing so failed uploads/deletions can safely be retried.
+        if (remote is not null)
+        {
+            var retained = AttachmentRef.FindAll(local)
+                .Select(attachment => attachment.RelativePath)
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var attachment in AttachmentRef.FindAll(Canonicalize(remote.Text)))
+            {
+                if (!retained.Contains(attachment.RelativePath))
+                {
+                    _settings.QueueAttachmentDeletion(attachment.RelativePath);
+                }
+            }
+
+            if (_settings.PendingAttachmentDeletions.Count > 0)
+            {
+                _persistSettings?.Invoke();
+            }
+        }
+
         await client.UploadAsync(
             ToRemoteText(local),
             remote?.ETag,

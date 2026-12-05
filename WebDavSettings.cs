@@ -35,7 +35,7 @@ internal sealed class WebDavSettings
     public void QueueAttachmentDeletion(string relativePath)
     {
         if (string.IsNullOrWhiteSpace(relativePath)
-            || PendingAttachmentDeletions.Contains(relativePath, StringComparer.OrdinalIgnoreCase))
+            || PendingAttachmentDeletions.Contains(relativePath, StringComparer.Ordinal))
         {
             return;
         }

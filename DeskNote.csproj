@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="dist/**" />
+    <Compile Remove="tests/**" />
     <EmbeddedResource Include="app.ico" LogicalName="DeskNote.app.ico" />
   </ItemGroup>
 </Project>

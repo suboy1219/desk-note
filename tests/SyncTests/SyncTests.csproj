@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../WebDavSyncService.cs" Link="WebDavSyncService.cs" />
+    <Compile Include="../../WebDavClient.cs" Link="WebDavClient.cs" />
+    <Compile Include="../../WebDavSettings.cs" Link="WebDavSettings.cs" />
+    <Compile Include="../../AttachmentRef.cs" Link="AttachmentRef.cs" />
+    <Compile Include="../../AttachmentStore.cs" Link="AttachmentStore.cs" />
+    <Compile Include="../../SecretProtector.cs" Link="SecretProtector.cs" />
+  </ItemGroup>
+</Project>
