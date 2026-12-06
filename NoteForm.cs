@@ -129,6 +129,9 @@ internal sealed class NoteForm : Form
     private bool _suppressDeactivate;
     private bool _dirty;
     private bool _loading;
+    private bool _isComposing;
+    private bool _applyingEntryColors;
+    private int _compositionVersion;
     private bool _syncInProgress;
     private bool _syncQueued;
     private bool _attachmentBusy;
@@ -140,12 +143,12 @@ internal sealed class NoteForm : Form
     private string _hotkeyText = "Alt+F3";
     private WebDavSettings _webDav = new();
 
-    public NoteForm(bool startHidden = false)
+    public NoteForm(bool startHidden = false, string? appDirectory = null)
     {
         SuspendLayout();
         _startHidden = startHidden;
 
-        _appDirectory = Path.Combine(
+        _appDirectory = appDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "DeskNote");
         _notePath = Path.Combine(_appDirectory, "note.txt");
@@ -202,6 +205,11 @@ internal sealed class NoteForm : Form
 
         _editor.TextChanged += (_, _) =>
         {
+            if (_applyingEntryColors)
+            {
+                return;
+            }
+
             UpdateHint();
 
             if (!_loading)
@@ -209,11 +217,20 @@ internal sealed class NoteForm : Form
                 MarkDirty();
             }
 
-            ApplyEntryColors();
             ScheduleDocumentWidthUpdate();
         };
+        _editor.AddHandler(System.Windows.Input.TextCompositionManager.PreviewTextInputStartEvent,
+            new System.Windows.Input.TextCompositionEventHandler(OnCompositionStarted), true);
+        _editor.AddHandler(System.Windows.Input.TextCompositionManager.PreviewTextInputUpdateEvent,
+            new System.Windows.Input.TextCompositionEventHandler(OnCompositionStarted), true);
+        _editor.AddHandler(System.Windows.Input.TextCompositionManager.PreviewTextInputEvent,
+            new System.Windows.Input.TextCompositionEventHandler(OnCompositionCompleted), true);
         _editor.GotKeyboardFocus += (_, _) => _hint.Visible = false;
-        _editor.LostKeyboardFocus += (_, _) => UpdateHint();
+        _editor.LostKeyboardFocus += (_, _) =>
+        {
+            ScheduleCompositionCompletion();
+            UpdateHint();
+        };
         _editor.PreviewKeyDown += OnEditorPreviewKeyDown;
         _editor.SizeChanged += (_, _) => ScheduleDocumentWidthUpdate();
 
@@ -565,6 +582,11 @@ internal sealed class NoteForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_isComposing)
+        {
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         if (keyData == Keys.Escape)
         {
             HideToBack();
@@ -982,15 +1004,43 @@ internal sealed class NoteForm : Form
 
     private void MarkDirty()
     {
-        if (GetEditorText() == _savedText)
+        _dirty = GetEditorText() != _savedText;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    private void OnCompositionStarted(object sender, System.Windows.Input.TextCompositionEventArgs e)
+    {
+        _isComposing = true;
+        _compositionVersion++;
+        _saveTimer.Stop();
+        _autoSyncTimer.Stop();
+    }
+
+    private void OnCompositionCompleted(object sender, System.Windows.Input.TextCompositionEventArgs e) =>
+        ScheduleCompositionCompletion();
+
+    private void ScheduleCompositionCompletion()
+    {
+        if (!_isComposing)
         {
-            _dirty = false;
             return;
         }
 
-        _dirty = true;
-        _saveTimer.Stop();
-        _saveTimer.Start();
+        var version = ++_compositionVersion;
+        // PreviewTextInput runs before WPF commits the composition to the document.
+        _editor.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsDisposed || version != _compositionVersion)
+            {
+                return;
+            }
+
+            _isComposing = false;
+            MarkDirty();
+            ScheduleDocumentWidthUpdate();
+            ScheduleAutoSync();
+        }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     private void LoadNote()
@@ -1021,7 +1071,7 @@ internal sealed class NoteForm : Form
 
     private void SaveNote()
     {
-        if (!_dirty)
+        if (!_dirty || (_isComposing && !_closing))
         {
             return;
         }
@@ -1624,6 +1674,16 @@ internal sealed class NoteForm : Form
 
     private async Task SyncNowAsync(bool manual)
     {
+        if (_isComposing)
+        {
+            if (manual)
+            {
+                SetStatus("请完成输入后再同步");
+            }
+
+            return;
+        }
+
         if (_syncInProgress)
         {
             if (!manual)
@@ -1680,7 +1740,7 @@ internal sealed class NoteForm : Form
                     SetStatus("已上传 " + DateTime.Now.ToString("HH:mm:ss"));
                     break;
                 case WebDavSyncStatus.Downloaded:
-                    if (!string.Equals(
+                    if (_isComposing || !string.Equals(
                             WebDavSyncService.Canonicalize(GetEditorText()),
                             localCanonical,
                             StringComparison.Ordinal))
@@ -1777,7 +1837,7 @@ internal sealed class NoteForm : Form
 
     private ConflictResolution ShowConflictDialog(ConflictInfo info, bool allowPrompt)
     {
-        if (!allowPrompt)
+        if (!allowPrompt || _isComposing)
         {
             return ConflictResolution.Cancel;
         }
@@ -1892,7 +1952,7 @@ internal sealed class NoteForm : Form
 
     private void ApplyEntryColors()
     {
-        if (_editor.Document is null)
+        if (_editor.Document is null || _isComposing || _applyingEntryColors)
         {
             return;
         }
@@ -1920,22 +1980,30 @@ internal sealed class NoteForm : Form
 
         var entryIndex = 0;
 
-        foreach (var paragraph in paragraphs)
+        _applyingEntryColors = true;
+        try
         {
-            var attachment = GetAttachment(paragraph);
-            var line = GetParagraphText(paragraph).Replace("\uFFFC", string.Empty).Trim();
-            if (line.Length == 0 && attachment is null)
+            foreach (var paragraph in paragraphs)
             {
-                paragraph.Background = null;
-                paragraph.Margin = new WpfThickness(0);
-                continue;
-            }
+                var attachment = GetAttachment(paragraph);
+                var line = GetParagraphText(paragraph).Replace("\uFFFC", string.Empty).Trim();
+                if (line.Length == 0 && attachment is null)
+                {
+                    paragraph.Background = null;
+                    paragraph.Margin = new WpfThickness(0);
+                    continue;
+                }
 
-            var variant = entryIndex++ % _palette.Tints.Length;
-            paragraph.Background = ToBrush(_palette.Tints[variant]);
-            paragraph.Foreground = ToBrush(_palette.EntryInks[variant]);
-            paragraph.FontSize = EntrySizes[variant];
-            paragraph.Margin = new WpfThickness(0, 12, 0, 0);
+                var variant = entryIndex++ % _palette.Tints.Length;
+                paragraph.Background = ToBrush(_palette.Tints[variant]);
+                paragraph.Foreground = ToBrush(_palette.EntryInks[variant]);
+                paragraph.FontSize = EntrySizes[variant];
+                paragraph.Margin = new WpfThickness(0, 12, 0, 0);
+            }
+        }
+        finally
+        {
+            _applyingEntryColors = false;
         }
 
         UpdateDocumentWidth();
@@ -1943,7 +2011,7 @@ internal sealed class NoteForm : Form
 
     private void UpdateDocumentWidth()
     {
-        if (_editor.Document is null)
+        if (_editor.Document is null || _isComposing)
         {
             return;
         }
@@ -2224,6 +2292,11 @@ internal sealed class NoteForm : Form
 
     private void OnEditorPreviewKeyDown(object sender, WpfKeyEventArgs e)
     {
+        if (_isComposing)
+        {
+            return;
+        }
+
         if (e.Key == WpfKey.Escape)
         {
             HideToBack();

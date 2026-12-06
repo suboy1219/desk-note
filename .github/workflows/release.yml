@@ -19,6 +19,13 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
+      - name: Verify desktop regressions
+        shell: pwsh
+        run: |
+          dotnet run --project tests/EditorTests/EditorTests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Editor regression checks failed.' }
+          dotnet run --project tests/SyncTests/SyncTests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Sync regression checks failed.' }
       - name: Build and package Windows x64
         shell: pwsh
         run: |
