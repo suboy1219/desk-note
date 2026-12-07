@@ -72,6 +72,59 @@ internal static class Program
             editor.AppendText("!");
             Call(form, "SaveNote");
             Check(File.ReadAllText(Path.Combine(directory, "note.txt")) == "hello你!", "ordinary typing continues saving after cancellation");
+
+            var attachmentDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "DeskNote.AttachmentTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(attachmentDirectory);
+            try
+            {
+                using var attachmentForm = (Form)Activator.CreateInstance(
+                    NoteType,
+                    new object[] { true, attachmentDirectory })!;
+                var attachmentType = Assembly.Load("DeskNote").GetType("DeskNote.AttachmentRef")!;
+                var attachment = attachmentType.GetMethod(
+                    "Create",
+                    BindingFlags.Static | BindingFlags.Public)!
+                    .Invoke(null, new object[] { new string('a', 64), 1L, "file.txt" })!;
+                var attachmentParagraph = (Paragraph)NoteType
+                    .GetMethod("CreateAttachmentParagraph", Private)!
+                    .Invoke(attachmentForm, new[] { attachment })!;
+                var attachmentEditor = new RichTextBox
+                {
+                    Document = new FlowDocument(new Paragraph(new Run("before"))),
+                };
+                var attachmentWindow = new System.Windows.Window
+                {
+                    Width = 320,
+                    Height = 240,
+                    Content = attachmentEditor,
+                };
+                attachmentWindow.Show();
+                attachmentWindow.Activate();
+                attachmentEditor.Focus();
+                Keyboard.Focus(attachmentEditor);
+                Pump();
+                attachmentEditor.Document.Blocks.Add(attachmentParagraph);
+                attachmentEditor.CaretPosition = attachmentParagraph.ContentStart;
+                attachmentEditor.Focus();
+                Keyboard.Focus(attachmentEditor);
+                Pump();
+                attachmentEditor.Document.Blocks.Remove(attachmentParagraph);
+
+                Check(attachmentEditor.CanUndo, "deleting an attachment paragraph survives undo serialization");
+                attachmentEditor.Undo();
+                Pump();
+                var restoredParagraph = attachmentEditor.Document.Blocks.OfType<Paragraph>().Last();
+                var restoredButton = (System.Windows.Controls.Button)
+                    ((InlineUIContainer)restoredParagraph.Inlines.FirstInline).Child;
+                Check(restoredButton.Tag is string, "undo restores the attachment marker");
+                attachmentWindow.Close();
+            }
+            finally
+            {
+                Directory.Delete(attachmentDirectory, recursive: true);
+            }
         }
         finally
         {

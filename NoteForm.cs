@@ -1281,7 +1281,8 @@ internal sealed class NoteForm : Form
             return;
         }
 
-        if (button.Tag is not AttachmentRef original)
+        var original = GetAttachment(button);
+        if (original is null)
         {
             return;
         }
@@ -1374,8 +1375,7 @@ internal sealed class NoteForm : Form
                 return;
             }
 
-            button.Tag = updated;
-            button.ToolTip = updated.FileName + "\n点击打开 · 右键编辑或删除";
+            UpdateAttachmentButton(button, updated);
             MarkDirty();
             SaveNote();
             ApplyEntryColors();
@@ -1452,7 +1452,8 @@ internal sealed class NoteForm : Form
             return;
         }
 
-        if (button.Tag is not AttachmentRef attachment)
+        var attachment = GetAttachment(button);
+        if (attachment is null)
         {
             return;
         }
@@ -2182,7 +2183,7 @@ internal sealed class NoteForm : Form
         var button = new WpfButton
         {
             Content = caption,
-            Tag = attachment,
+            Tag = attachment.ToMarker(),
             ToolTip = attachment.FileName + "\n点击打开 · 右键编辑或删除",
             Padding = new WpfThickness(2, 0, 2, 0),
             Height = 22,
@@ -2192,16 +2193,11 @@ internal sealed class NoteForm : Form
             Focusable = false,
             Cursor = WpfCursors.Hand,
         };
-        fileName.SetBinding(WpfRun.TextProperty,
-            new System.Windows.Data.Binding("Tag.FileName")
-            {
-                Source = button,
-                Mode = System.Windows.Data.BindingMode.OneWay,
-            });
+        fileName.Text = attachment.FileName;
         button.Click += (_, e) =>
         {
             e.Handled = true;
-            if (button.Tag is AttachmentRef current)
+            if (GetAttachment(button) is { } current)
             {
                 _ = OpenAttachmentAsync(current);
             }
@@ -2229,7 +2225,7 @@ internal sealed class NoteForm : Form
 
         open.Click += (_, _) =>
         {
-            if (button.Tag is AttachmentRef attachment)
+            if (GetAttachment(button) is { } attachment)
             {
                 _ = OpenAttachmentAsync(attachment);
             }
@@ -2255,13 +2251,30 @@ internal sealed class NoteForm : Form
         {
             if (inline is WpfInlineUIContainer container
                 && container.Child is WpfButton button
-                && button.Tag is AttachmentRef attachment)
+                && GetAttachment(button) is { } attachment)
             {
                 return attachment;
             }
         }
 
         return null;
+    }
+
+    private static AttachmentRef? GetAttachment(WpfButton button) =>
+        button.Tag is string marker
+            && AttachmentRef.TryParseLine(marker, out var attachment)
+                ? attachment
+                : null;
+
+    private static void UpdateAttachmentButton(WpfButton button, AttachmentRef attachment)
+    {
+        button.Tag = attachment.ToMarker();
+        button.ToolTip = attachment.FileName + "\n点击打开 · 右键编辑或删除";
+        if (button.Content is WpfTextBlock caption
+            && caption.Inlines.LastInline is WpfRun fileName)
+        {
+            fileName.Text = attachment.FileName;
+        }
     }
 
     private void UpdateHint() =>
