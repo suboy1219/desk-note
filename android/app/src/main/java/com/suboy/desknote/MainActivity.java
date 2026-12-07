@@ -158,11 +158,26 @@ public final class MainActivity extends Activity {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) { downX = event.getX(); downY = event.getY(); }
             int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
             if (!busy && event.getActionMasked() == MotionEvent.ACTION_UP && Math.abs(downX-event.getX()) <= slop && Math.abs(downY-event.getY()) <= slop) {
-                int offset = getOffsetForPosition(event.getX(),event.getY());
-                AttachmentSpan[] spans = getText().getSpans(offset,offset,AttachmentSpan.class);
-                if (spans.length > 0) { performClick(); attachmentActions(spans[0].attachment); return true; }
+                AttachmentSpan span = attachmentAt(event.getX(),event.getY());
+                if (span != null) { performClick(); attachmentActions(span.attachment); return true; }
             }
             return super.onTouchEvent(event);
+        }
+        private AttachmentSpan attachmentAt(float x, float y) {
+            Layout layout = getLayout();
+            if (layout == null) return null;
+            float localX = x - getTotalPaddingLeft() + getScrollX(), localY = y - getTotalPaddingTop() + getScrollY();
+            int extra = dp(4);
+            Editable text = getText();
+            for (AttachmentSpan span : text.getSpans(0,text.length(),AttachmentSpan.class)) {
+                int start = text.getSpanStart(span), end = text.getSpanEnd(span);
+                if (start < 0 || end <= start) continue;
+                int line = layout.getLineForOffset(start);
+                if (localY < layout.getLineTop(line) - extra || localY >= layout.getLineBottom(line) + extra) continue;
+                float left = layout.getPrimaryHorizontal(start), right = layout.getPrimaryHorizontal(end);
+                if (localX >= left - extra && localX <= right + extra) return span;
+            }
+            return null;
         }
         @Override public boolean performClick() { return super.performClick(); }
     }

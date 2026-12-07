@@ -38,7 +38,7 @@ export class WebDav {
   private async request(uri: string, method: string, limit: number = MAX_NOTE,
     bytes?: Uint8Array, condition: string = '', value: string = ''): Promise<http.HttpResponse> {
     const request = http.createHttp();
-    const headers: Record<string, string> = { 'User-Agent': 'DeskNote-Harmony/1.4.2', 'Accept-Encoding': 'identity' };
+    const headers: Record<string, string> = { 'User-Agent': 'DeskNote-Harmony/1.4.3', 'Accept-Encoding': 'identity' };
     if (this.settings.user || this.password) headers['Authorization'] = 'Basic ' + base64(this.settings.user + ':' + this.password);
     if (condition) headers[condition] = value;
     if (bytes) headers['Content-Type'] = uri === this.uri ? 'text/plain; charset=utf-8' : 'application/octet-stream';

@@ -2241,20 +2241,13 @@ internal sealed class NoteForm : Form
         menu.Items.Add(edit);
         menu.Items.Add(new WpfSeparator());
         menu.Items.Add(delete);
-        menu.Opened += (_, _) => ApplyAttachmentMenuTheme(menu);
+        menu.Opened += (_, _) => ApplyContextMenuTheme(menu);
+        ApplyContextMenuTheme(menu);
         return menu;
     }
 
-    private void ApplyAttachmentMenuTheme(WpfContextMenu menu)
-    {
-        menu.Background = ToBrush(_palette.Paper);
-        menu.Foreground = ToBrush(_palette.Ink);
-        foreach (var item in menu.Items.OfType<WpfMenuItem>())
-        {
-            item.Foreground = ToBrush(_palette.Ink);
-            item.Background = ToBrush(_palette.Paper);
-        }
-    }
+    private void ApplyContextMenuTheme(WpfContextMenu menu) =>
+        ContextMenuTheme.Apply(menu, _palette.Paper, _palette.Ink, _palette.Muted, _palette.Hover);
 
     private static AttachmentRef? GetAttachment(WpfParagraph paragraph)
     {
@@ -2336,6 +2329,8 @@ internal sealed class NoteForm : Form
         menu.Items.Add(CreateMenuItem("粘贴", WpfApplicationCommands.Paste));
         menu.Items.Add(new WpfSeparator());
         menu.Items.Add(CreateMenuItem("全选", WpfApplicationCommands.SelectAll));
+        menu.Opened += (_, _) => ApplyContextMenuTheme(menu);
+        ApplyContextMenuTheme(menu);
         return menu;
     }
 

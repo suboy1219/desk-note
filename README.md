@@ -32,8 +32,8 @@
 
 | 文件 | 适合谁 | 运行要求 |
 | --- | --- | --- |
-| `DeskNote-v1.4.2-win-x64-standalone.zip` | 推荐，大多数用户 | 已包含 .NET 运行时 |
-| `DeskNote-v1.4.2-win-x64-framework-dependent.zip` | 已安装 .NET 的用户 | .NET 10 Desktop Runtime x64 |
+| `DeskNote-v1.4.3-win-x64-standalone.zip` | 推荐，大多数用户 | 已包含 .NET 运行时 |
+| `DeskNote-v1.4.3-win-x64-framework-dependent.zip` | 已安装 .NET 的用户 | .NET 10 Desktop Runtime x64 |
 | `SHA256SUMS.txt` | 校验下载文件 | 比对 SHA-256 哈希值 |
 
 支持 Windows 10 / 11 x64，无需安装器。完整包首次运行时会将内嵌本机库解压到临时目录。精简包请安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。

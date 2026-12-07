@@ -291,7 +291,7 @@ struct Index {
             Button('云设置').id('settings-button').fontColor(this.accent()).backgroundColor(this.panel()).height(42)
               .enabled(this.ready && !this.busy).onClick(() => { this.openSettings(); })
             Blank()
-            Text('DeskNote 1.4.2').fontSize(12).fontColor(this.muted())
+            Text('DeskNote 1.4.3').fontSize(12).fontColor(this.muted())
           }.width('100%')
         }.width('100%').padding({ left: 24, right: 24, top: 12, bottom: 20 }).backgroundColor(this.panel())
       }.width('100%').height('100%').backgroundColor(this.paper())

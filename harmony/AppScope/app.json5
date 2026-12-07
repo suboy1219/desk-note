@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.suboy.desknote",
     "vendor": "suboy",
-    "versionCode": 10402,
-    "versionName": "1.4.2",
+    "versionCode": 10403,
+    "versionName": "1.4.3",
     "icon": "$media:note_icon",
     "label": "$string:app_name"
   }

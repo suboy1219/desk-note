@@ -26,7 +26,7 @@ pwsh -File android/build-apk.ps1
 脚本运行 Release 构建、Android Lint、协议单元测试，签名并校验 APK，输出：
 
 ```text
-dist/android/DeskNote-v1.4.2-android.apk
+dist/android/DeskNote-v1.4.3-android.apk
 dist/android/SHA256SUMS.txt
 ```
 
@@ -39,7 +39,7 @@ dist/android/SHA256SUMS.txt
 ```powershell
 cd android
 .\gradlew.bat :app:testReleaseUnitTest :app:lintRelease
-adb install -r ..\dist\android\DeskNote-v1.4.2-android.apk
+adb install -r ..\dist\android\DeskNote-v1.4.3-android.apk
 ```
 
 测试覆盖桌面附件标记互通、同步方向判断、首传、ETag 冲突防护、并发冲突再次检查、重定向凭据保护、WebDAV 目录创建、附件哈希校验及大小限制，以及附件删除顺序、改名清理、重复引用保护、失败重试、远端变化时暂缓清理和账号隔离。1.4.1 已在 Android 16（API 36）模拟器上复现并修复 1.4.0 的启动空指针异常，验证了 Release APK 正常启动，以及编辑自动保存、云设置、暗色主题重启和 Keystore 密码加解密。尚未在三星真机上验证；系统文件选择器、不同字体大小和键盘行为仍需在具体设备上检查。

@@ -1,6 +1,6 @@
 # DeskNote 鸿蒙原生版
 
-ArkTS / ArkUI 原生客户端，应用名称「便签」，Bundle ID `com.suboy.desknote`，版本 1.4.2。面向 HarmonyOS API 23 及以上，支持手机、平板和 2in1，不依赖 Android 兼容环境。
+ArkTS / ArkUI 原生客户端，应用名称「便签」，Bundle ID `com.suboy.desknote`，版本 1.4.3。面向 HarmonyOS API 23 及以上，支持手机、平板和 2in1，不依赖 Android 兼容环境。
 
 支持纯文本编辑、停止输入 600 ms 后自动保存、进入后台保存、亮暗主题、附件导入／打开／导出／移除记录、导出便签，以及 WebDAV 手动／启动与保存后自动同步。密码保存在鸿蒙 Asset Store 中，禁止凭据云同步；配置文件只保存凭据别名。便签保存在应用私有目录的 `note.txt`，通过临时文件、fsync 和重命名提交。
 
@@ -19,7 +19,7 @@ pwsh -File harmony/build-hap.ps1 -Install -Device 5KLBB25828201743
 
 首次使用从 `build-profile.template.json5` 生成本机 `build-profile.json5`，通过已登录的华为开发者账号生成调试证书与设备授权。账号未登录时，先运行 `devecocli auth login`。本机签名配置已被 Git 忽略，切勿提交证书、私钥、密码或本机签名配置。签名 HAP 由调试授权约束到指定设备，不是可供任意设备安装的应用市场发行包。安装时覆盖更新，不执行卸载。
 
-脚本运行模型回归测试及原生签名构建，输出 `dist/harmony/DeskNote-v1.4.2-harmony.hap` 和 `SHA256SUMS.txt`。
+脚本运行模型回归测试及原生签名构建，输出 `dist/harmony/DeskNote-v1.4.3-harmony.hap` 和 `SHA256SUMS.txt`。
 
 ## 验证
 
