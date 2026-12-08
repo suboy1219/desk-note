@@ -1,5 +1,6 @@
-using System.Reflection;
+using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -73,6 +74,19 @@ internal static class Program
             Call(form, "SaveNote");
             Check(File.ReadAllText(Path.Combine(directory, "note.txt")) == "hello你!", "ordinary typing continues saving after cancellation");
 
+            var styledBackground = paragraph.Background;
+            editor.AppendText(" more");
+            Call(form, "SaveNote");
+            Call(form, "ApplyEntryColors");
+            Check(ReferenceEquals(paragraph.Background, styledBackground),
+                "typing within an existing entry does not rebuild paragraph styles");
+
+            Call(form, "SetEditorText", "replacement");
+            var replacementParagraph = (Paragraph)editor.Document.Blocks.FirstBlock;
+            Call(form, "ApplyEntryColors");
+            Check(replacementParagraph.Background is not null,
+                "replacing the document reapplies entry styles");
+
             var attachmentDirectory = Path.Combine(
                 Path.GetTempPath(),
                 "DeskNote.AttachmentTests-" + Guid.NewGuid().ToString("N"));
@@ -125,6 +139,10 @@ internal static class Program
             {
                 Directory.Delete(attachmentDirectory, recursive: true);
             }
+
+            RunSnipChecks();
+            RunSettingsChecks();
+            RunImageImportChecks();
         }
         finally
         {
@@ -134,6 +152,8 @@ internal static class Program
 
     private static T Field<T>(Form form, string name) => (T)NoteType.GetField(name, Private)!.GetValue(form)!;
     private static void Call(Form form, string name, params object[] args) => NoteType.GetMethod(name, Private)!.Invoke(form, args);
+    private static object? CallStatic(Type type, string name, params object[] args) =>
+        type.GetMethod(name, BindingFlags.Static | BindingFlags.Public)!.Invoke(null, args);
     private static bool Same(double a, double b) => a.Equals(b);
     private static void Check(bool condition, string name)
     {
@@ -154,6 +174,136 @@ internal static class Program
         Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
         Dispatcher.PushFrame(frame);
     }
+
+    private static void RunSnipChecks()
+    {
+        var assembly = Assembly.Load("DeskNote");
+        var rules = assembly.GetType("DeskNote.SnipHotkeyRules")!;
+        bool Valid(uint modifiers, uint key) =>
+            (bool)CallStatic(rules, "IsValid", modifiers, key)!;
+
+        Check(Valid(0, (uint)System.Windows.Forms.Keys.F1), "F1 is a valid single-key snip shortcut");
+        Check(!Valid(0, (uint)System.Windows.Forms.Keys.A),
+            "plain letters are rejected as snip shortcuts");
+        Check(Valid(2, (uint)System.Windows.Forms.Keys.A),
+            "Ctrl plus a letter is a valid snip shortcut");
+        Check(!Valid(1, (uint)System.Windows.Forms.Keys.F4),
+            "Alt+F4 remains reserved");
+
+        var service = assembly.GetType("DeskNote.SnipService")!;
+        var crop = service.GetMethod("Crop", BindingFlags.Static | BindingFlags.Public)!;
+        using var source = new Bitmap(48, 32);
+        using (var graphics = Graphics.FromImage(source))
+        {
+            graphics.Clear(Color.CornflowerBlue);
+        }
+
+        source.SetPixel(7, 9, Color.Red);
+        using var cropped = (Bitmap)crop.Invoke(
+            null,
+            new object[] { source, new Rectangle(6, 8, 12, 10) })!;
+        Check(cropped.Width == 12 && cropped.Height == 10,
+            "screenshot crop preserves the requested size");
+        Check(cropped.GetPixel(1, 1).ToArgb() == Color.Red.ToArgb(),
+            "screenshot crop reads pixels from the selection");
+    }
+
+    private static void RunSettingsChecks()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "DeskNote.SettingsTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var pictures = Path.Combine(directory, "pictures");
+        Directory.CreateDirectory(pictures);
+
+        try
+        {
+            using (var form = (Form)Activator.CreateInstance(
+                NoteType,
+                new object[] { true, directory })!)
+            {
+                Check(Field<bool>(form, "_snipHideNote"),
+                    "screenshots hide the note by default");
+                NoteType.GetField("_snipHideNote", Private)!.SetValue(form, false);
+                NoteType.GetField("_snipSaveDirectory", Private)!.SetValue(form, pictures);
+                Call(form, "SaveSettings");
+            }
+
+            using var loaded = (Form)Activator.CreateInstance(
+                NoteType,
+                new object[] { true, directory })!;
+            Check(!Field<bool>(loaded, "_snipHideNote"),
+                "hide-note screenshot option persists");
+            Check(Field<string>(loaded, "_snipSaveDirectory") == pictures,
+                "screenshot save directory persists");
+
+            var dialogType = Assembly.Load("DeskNote").GetType("DeskNote.SettingsDialog")!;
+            using var dialog = (Form)Activator.CreateInstance(
+                dialogType,
+                new object[]
+                {
+                    NativeModAlt,
+                    0x73u,
+                    0u,
+                    0x70u,
+                    0u,
+                    0x72u,
+                    false,
+                    pictures,
+                    true,
+                })!;
+            Check(!(bool)dialogType.GetProperty("HideNoteSetting")!.GetValue(dialog)!,
+                "settings panel receives the hide-note option");
+            Check((string)dialogType.GetProperty("SaveDirectorySetting")!.GetValue(dialog)!
+                == pictures,
+                "settings panel receives the save directory");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static void RunImageImportChecks()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "DeskNote.ImageImportTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var assembly = Assembly.Load("DeskNote");
+            var storeType = assembly.GetType("DeskNote.AttachmentStore")!;
+            var store = Activator.CreateInstance(storeType, new object[] { directory })!;
+            using var image = new Bitmap(16, 12);
+            using (var graphics = Graphics.FromImage(image))
+            {
+                graphics.Clear(Color.SeaGreen);
+            }
+
+            var task = (Task)storeType.GetMethod("ImportImageAsync")!.Invoke(
+                store,
+                new object[] { image, "截图测试.png", CancellationToken.None })!;
+            task.GetAwaiter().GetResult();
+            var attachment = task.GetType().GetProperty("Result")!.GetValue(task)!;
+            var fileName = (string)attachment.GetType().GetProperty("FileName")!
+                .GetValue(attachment)!;
+            Check(fileName == "截图测试.png", "image import keeps the requested filename");
+
+            var path = (string)storeType.GetMethod("GetLocalPath")!
+                .Invoke(store, new[] { attachment })!;
+            Check(File.Exists(path) && new FileInfo(path).Length > 0,
+                "image import writes an attachment file");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private const uint NativeModAlt = 0x0001;
 
     private sealed class FakeSource : PresentationSource
     {

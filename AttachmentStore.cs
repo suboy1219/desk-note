@@ -1,4 +1,7 @@
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
 namespace DeskNote;
@@ -95,6 +98,17 @@ internal sealed class AttachmentStore
 
     public async Task<AttachmentRef> ImportAsync(string sourcePath, CancellationToken cancellationToken)
     {
+        return await ImportAsync(
+            sourcePath,
+            Path.GetFileName(sourcePath),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<AttachmentRef> ImportAsync(
+        string sourcePath,
+        string fileName,
+        CancellationToken cancellationToken)
+    {
         Directory.CreateDirectory(_rootDirectory);
 
         var sourceInfo = new FileInfo(sourcePath);
@@ -116,7 +130,7 @@ internal sealed class AttachmentStore
                 sourcePath,
                 tempPath,
                 cancellationToken).ConfigureAwait(false);
-            var attachment = AttachmentRef.Create(id, size, Path.GetFileName(sourcePath));
+            var attachment = AttachmentRef.Create(id, size, fileName);
             var targetPath = GetLocalPath(attachment);
             var targetDirectory = Path.GetDirectoryName(targetPath)!;
             Directory.CreateDirectory(targetDirectory);
@@ -132,6 +146,31 @@ internal sealed class AttachmentStore
             }
 
             return attachment;
+        }
+        finally
+        {
+            TryDelete(tempPath);
+        }
+    }
+
+    public async Task<AttachmentRef> ImportImageAsync(
+        Bitmap image,
+        string fileName,
+        CancellationToken cancellationToken)
+    {
+        var tempPath = CreateTempPath();
+        try
+        {
+            image.Save(tempPath, ImageFormat.Png);
+            return await ImportAsync(tempPath, fileName, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException
+            or UnauthorizedAccessException
+            or ExternalException
+            or ArgumentException)
+        {
+            throw new AttachmentException("无法保存截图：" + ex.Message, ex);
         }
         finally
         {

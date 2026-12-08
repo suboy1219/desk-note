@@ -14,11 +14,12 @@ A quiet Windows desktop notepad. Press `Alt+F3` (customizable), capture a though
 
 ## Features
 
-- **Always within reach**: a global shortcut shows or hides the note, brought to the front and focused. The default is `Alt+F3`; change it via the **快捷键** button at the bottom right.
+- **Always within reach**: a global shortcut shows or hides the note, brought to the front and focused. The default is `Alt+F3`; change it in **设置** at the bottom right.
 - **Stay focused**: switching to another app removes the always-on-top state and moves the note behind other windows. No taskbar button during normal use.
 - **System tray**: click the tray icon to show the note, or right-click to show, hide, or exit the app.
+- **Screenshots and pinned images**: press `F1` or click **截图** at the bottom right to select a screen region, then copy it, save it as PNG, pin it as an always-on-top image, or add it directly to the note as an attachment. Press `F3` to pin an image from the clipboard near the pointer. Pins can be moved, resized, copied, saved, or closed. **设置** lets you change the capture / pin shortcuts, the default save folder, and whether the note hides during capture; right-click **截图** or use the tray menu for quick shortcut changes.
 - **Automatic saving**: saves about 0.6 seconds after typing stops, and on focus loss or exit.
-- **Image and file attachments**: click **附件** at the bottom right to choose an image or any file. Each attachment shows a paperclip icon and its filename and opens in the system default app. Right-click the icon to rename it, replace the file, or delete it. Attachments upload and download with WebDAV automatically, up to 100 MB per file.
+- **Image and file attachments**: click **附件** at the bottom right to choose an image or any file, or press `Ctrl+V` to add a screenshot / image from the clipboard. Each attachment shows a paperclip icon and its filename and opens in the system default app. Right-click the icon to rename it, replace the file, or delete it. Attachments upload and download with WebDAV automatically, up to 100 MB per file.
 - **Optional WebDAV sync**: sync `note.txt` and attachments to Jianguoyun, Nextcloud, Synology, and other WebDAV services. It syncs on launch and after saves, supports `Ctrl+Shift+S` for manual sync, and shows a side-by-side conflict prompt.
 - **Light and dark themes**: use `Ctrl+T` or the bottom-right button; your preference is remembered.
 - **Simple editing**: multiline plain text, tabs, no auto-wrap (long lines scroll horizontally), and a resizable window, with a minimum size of 300 × 220.
@@ -32,8 +33,8 @@ Choose a **Windows x64** ZIP from [Releases](https://github.com/suboy1219/desk-n
 
 | File | Best for | Requirements |
 | --- | --- | --- |
-| `DeskNote-v1.4.3-win-x64-standalone.zip` | Recommended for most users | Includes the .NET runtime |
-| `DeskNote-v1.4.3-win-x64-framework-dependent.zip` | Users who already have .NET | .NET 10 Desktop Runtime x64 |
+| `DeskNote-v1.5.0-win-x64-standalone.zip` | Recommended for most users | Includes the .NET runtime |
+| `DeskNote-v1.5.0-win-x64-framework-dependent.zip` | Users who already have .NET | .NET 10 Desktop Runtime x64 |
 | `SHA256SUMS.txt` | Verifying downloads | Compare SHA-256 file hashes |
 
 Supports Windows 10 / 11 x64; no installer is needed. The standalone build extracts its bundled native libraries to a temporary directory on first launch. The smaller build requires [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -45,13 +46,19 @@ Supports Windows 10 / 11 x64; no installer is needed. The standalone build extra
 | Shortcut | Action |
 | --- | --- |
 | `Alt+F3` (default, customizable) | Show / hide from any app |
-| `Esc` | Hide the window |
+| `F1` (default, customizable) | Capture a screen region |
+| `F3` (default, customizable) | Pin an image from the clipboard |
+| `Ctrl+Enter` | Add the captured region to the note (while capturing) |
+| `Ctrl+V` | Paste text; add a clipboard image as an attachment |
+| `Esc` | Cancel capture / close the active pin / hide the window |
 | `Ctrl+S` | Save immediately |
 | `Ctrl+Shift+S` | Sync now (after WebDAV setup) |
 | `Ctrl+T` | Toggle light / dark theme |
 | `Alt+F4` or the top-right `X` | Exit |
 
-Click the **快捷键** button at the bottom right, press a new combination (it must include `Ctrl` or `Alt`; `Shift` is optional), then click **保存** to apply and remember it. **恢复默认** restores `Alt+F3`.
+Click **设置** at the bottom right, then press a new combination in the **快捷键** section (it must include `Ctrl` or `Alt`; `Shift` is optional). Click **保存** to apply and remember it; **恢复默认** restores `Alt+F3`.
+
+Capture shortcuts default to `F1` and `F3`, matching the familiar Snipaste workflow. Change them in **设置** → **截屏**, or right-click **截图** / choose **截图快捷键…** from the tray menu for quick access. A single `F1`–`F24` key is supported, as is a combination containing `Ctrl` or `Alt`. After selecting a region, press `Ctrl+Enter` to add it to the note, `Enter` to pin, `Ctrl+C` to copy, or `Ctrl+S` to save; drag the selection edges to resize it. After copying a screenshot, press `Ctrl+V` in the note to insert it as an attachment.
 
 ## WebDAV sync (optional)
 
@@ -93,9 +100,9 @@ The app starts hidden at sign-in; press your current shortcut (default `Alt+F3`)
 | --- | --- |
 | Note contents (UTF-8 plain text) | `%APPDATA%\DeskNote\note.txt` |
 | Attachment files | `%APPDATA%\DeskNote\attachments\` |
-| Theme, shortcut, and WebDAV settings | `%APPDATA%\DeskNote\settings.json` |
+| Theme, shortcut, screenshot, and WebDAV settings | `%APPDATA%\DeskNote\settings.json` |
 
-Exit the app before copying or restoring both `note.txt` and the `attachments` folder for a complete backup. Copying only `note.txt` keeps attachment icons but not the attachment files. To update, replace the program files; your note is stored separately. Delete `settings.json` to restore the default light theme and the `Alt+F3` shortcut and to clear WebDAV settings. The WebDAV password is never stored in plaintext in that file.
+Exit the app before copying or restoring both `note.txt` and the `attachments` folder for a complete backup. Copying only `note.txt` keeps attachment icons but not the attachment files. To update, replace the program files; your note is stored separately. Delete `settings.json` to restore the default light theme, the `Alt+F3`, `F1`, and `F3` shortcuts, and to clear WebDAV settings. The WebDAV password is never stored in plaintext in that file.
 
 ## Build from source
 
@@ -134,6 +141,12 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 | `Program.cs` | Entry point, single-instance handling, and launch arguments |
 | `NoteForm.cs` | Editing, automatic saving, themes, and window behavior |
 | `HotkeyDialog.cs` | Shortcut-change dialog and key validation |
+| `SettingsDialog.cs` | Unified settings for shortcuts, capture behavior, and save location |
+| `ScreenCaptureOverlay.cs` | Multi-monitor capture overlay, region selection, and toolbar |
+| `PinnedImageForm.cs` | Resizable always-on-top image pin window |
+| `SnipHotkeyDialog.cs` | Capture and pin shortcut settings |
+| `SnipHotkeyRules.cs` | Capture shortcut validation rules |
+| `SnipService.cs` | Screen capture, cropping, PNG saving, and clipboard handling |
 | `Interop.cs` | Win32 hotkeys, window ordering, and theme APIs |
 | `WebDavClient.cs` | WebDAV download, upload, directory creation, and error mapping |
 | `WebDavSyncService.cs` | Sync decisions, conflict handling, and local sync state |
@@ -150,7 +163,8 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 - The note body is plain text; attachments are separate icon entries, without image previews, rich text, or multiple pages.
 - The desktop app supports Windows 10 / 11 x64. The native Android client in [`android/`](android/README.md) supports Android 8.0+, autosave, attachments and compatible WebDAV sync. Build a signed APK with `pwsh -File android/build-apk.ps1`; output is in `dist/android/`. Android does not provide the Windows global hotkey, tray or persistent background sync. There is no iOS or web client.
 - WebDAV sync supports Basic authentication and `note.txt` plus an attachment directory; it does not provide real-time multi-device collaboration or history.
-- If another app uses the default `Alt+F3`, click the **快捷键** button at the bottom right to choose another combination.
+- Screenshots do not yet include annotation, scrolling capture, OCR, or history. Pins are temporary floating windows and close when DeskNote exits.
+- If another app uses the default `Alt+F3`, click **设置** at the bottom right to choose another combination.
 - Documentation is available in Chinese and English; the app's buttons and messages are currently in Chinese.
 
 ## Check for updates

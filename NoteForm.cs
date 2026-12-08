@@ -15,6 +15,7 @@ using WpfCursors = System.Windows.Input.Cursors;
 using WpfDataFormats = System.Windows.DataFormats;
 using WpfDataObject = System.Windows.DataObject;
 using WpfDataObjectPastingEventArgs = System.Windows.DataObjectPastingEventArgs;
+using WpfIDataObject = System.Windows.IDataObject;
 using WpfDocument = System.Windows.Documents.FlowDocument;
 using WpfFontFamily = System.Windows.Media.FontFamily;
 using WpfFormattedText = System.Windows.Media.FormattedText;
@@ -46,7 +47,10 @@ namespace DeskNote;
 internal sealed class NoteForm : Form
 {
     private const int HotKeyId = 0x4E31;
+    private const int CaptureHotKeyId = 0x4E32;
+    private const int PinHotKeyId = 0x4E33;
     private const int SaveDelayMs = 600;
+    private const double DocumentWidthGrowthReserve = 96;
     private static readonly double[] EntrySizes = [14, 15, 14.5, 15, 14, 14.5];
 
     private static readonly Palette LightPalette = new(
@@ -106,7 +110,8 @@ internal sealed class NoteForm : Form
     private readonly Label _hint;
     private readonly Label _status;
     private readonly Button _themeButton;
-    private readonly Button _hotkeyButton;
+    private readonly Button _settingsButton;
+    private readonly Button _captureButton;
     private readonly Button _syncButton;
     private readonly Button _attachButton;
     private readonly Panel _footer;
@@ -117,7 +122,16 @@ internal sealed class NoteForm : Form
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
     private readonly ContextMenuStrip _syncMenu;
+    private readonly ContextMenuStrip _captureMenu;
+    private readonly ContextMenuStrip _settingsMenu;
+    private readonly ToolStripMenuItem _captureMenuItem;
+    private readonly ToolStripMenuItem _pinClipboardMenuItem;
+    private readonly ToolStripMenuItem _captureSettingsMenuItem;
+    private readonly ToolStripMenuItem _trayCaptureItem;
+    private readonly ToolStripMenuItem _trayPinItem;
+    private readonly ToolStripMenuItem _trayCaptureSettingsItem;
     private readonly AttachmentStore _attachmentStore;
+    private readonly List<PinnedImageForm> _pinnedWindows = [];
     private readonly string _appDirectory;
     private readonly string _notePath;
     private readonly string _settingsPath;
@@ -127,20 +141,33 @@ internal sealed class NoteForm : Form
     private bool _dark;
     private bool _hotkeyRegistered;
     private bool _suppressDeactivate;
+    private bool _suppressShowInFront;
     private bool _dirty;
     private bool _loading;
     private bool _isComposing;
+    private bool _documentWidthUpdateQueued;
     private bool _applyingEntryColors;
     private int _compositionVersion;
     private bool _syncInProgress;
     private bool _syncQueued;
     private bool _attachmentBusy;
+    private bool _captureInProgress;
+    private bool _captureHotkeyRegistered;
+    private bool _pinHotkeyRegistered;
     private bool _closing;
     private string _colorSignature = string.Empty;
     private string _savedText = string.Empty;
     private uint _hotkeyModifiers = NativeMethods.ModAlt;
     private uint _hotkeyKey = NativeMethods.VkF3;
     private string _hotkeyText = "Alt+F3";
+    private uint _captureHotkeyModifiers;
+    private uint _captureHotkeyKey = NativeMethods.VkF1;
+    private string _captureHotkeyText = "F1";
+    private uint _pinHotkeyModifiers;
+    private uint _pinHotkeyKey = NativeMethods.VkF3;
+    private string _pinHotkeyText = "F3";
+    private bool _snipHideNote = true;
+    private string _snipSaveDirectory = string.Empty;
     private WebDavSettings _webDav = new();
 
     public NoteForm(bool startHidden = false, string? appDirectory = null)
@@ -230,6 +257,7 @@ internal sealed class NoteForm : Form
         {
             ScheduleCompositionCompletion();
             UpdateHint();
+            ScheduleDocumentWidthUpdate();
         };
         _editor.PreviewKeyDown += OnEditorPreviewKeyDown;
         _editor.SizeChanged += (_, _) => ScheduleDocumentWidthUpdate();
@@ -267,21 +295,33 @@ internal sealed class NoteForm : Form
         _themeButton.Click += (_, _) => ToggleTheme();
         _toolTip.SetToolTip(_themeButton, "切换亮色 / 暗色（Ctrl+T）");
 
-        _hotkeyButton = new Button
+        _settingsButton = new Button
         {
             Dock = DockStyle.Right,
             Width = 62,
             FlatStyle = FlatStyle.Flat,
             Font = new Font("Microsoft YaHei UI", 9f),
             TextAlign = ContentAlignment.MiddleCenter,
-            Text = "快捷键",
+            Text = "设置",
             TabStop = false,
             Cursor = Cursors.Hand,
             UseVisualStyleBackColor = false,
         };
-        _hotkeyButton.FlatAppearance.BorderSize = 0;
-        _hotkeyButton.Click += (_, _) => ChangeHotkey();
-        _toolTip.SetToolTip(_hotkeyButton, "更换全局呼出快捷键（当前 " + _hotkeyText + "）");
+        _settingsButton.FlatAppearance.BorderSize = 0;
+        _settingsButton.Click += (_, _) => OpenSettings();
+        _toolTip.SetToolTip(_settingsButton, SettingsToolTip);
+
+        _settingsMenu = new ContextMenuStrip();
+        _settingsMenu.Items.Add("呼出快捷键…", null, (_, _) => ChangeHotkey());
+        _settingsMenu.Items.Add("截图快捷键…", null, (_, _) => ConfigureSnipHotkeys());
+        _settingsMenu.Opening += (_, _) =>
+        {
+            foreach (ToolStripItem item in _settingsMenu.Items)
+            {
+                item.Enabled = !_captureInProgress;
+            }
+        };
+        _settingsButton.ContextMenuStrip = _settingsMenu;
 
         _syncButton = new Button
         {
@@ -335,6 +375,51 @@ internal sealed class NoteForm : Form
         _attachButton.Click += async (_, _) => await AddAttachmentAsync();
         _toolTip.SetToolTip(_attachButton, "添加图片或文件，保存后自动同步");
 
+        _captureButton = new Button
+        {
+            Dock = DockStyle.Right,
+            Width = 44,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Microsoft YaHei UI", 9f),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Text = "截图",
+            TabStop = false,
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false,
+        };
+        _captureButton.FlatAppearance.BorderSize = 0;
+        _captureButton.Click += (_, _) => _ = StartScreenshotAsync();
+        _toolTip.SetToolTip(_captureButton, "区域截图（F1）");
+
+        _captureMenu = new ContextMenuStrip();
+        _captureMenu.ShowItemToolTips = true;
+        _captureMenuItem = new ToolStripMenuItem(
+            "区域截图",
+            null,
+            (_, _) => _ = StartScreenshotAsync());
+        _pinClipboardMenuItem = new ToolStripMenuItem(
+            "贴图剪贴板图片",
+            null,
+            (_, _) => PinClipboardImage());
+        _captureSettingsMenuItem = new ToolStripMenuItem(
+            "截图快捷键…",
+            null,
+            (_, _) => ConfigureSnipHotkeys());
+        _captureMenu.Items.AddRange(
+        [
+            _captureMenuItem,
+            _pinClipboardMenuItem,
+            new ToolStripSeparator(),
+            _captureSettingsMenuItem,
+        ]);
+        _captureMenu.Opening += (_, _) =>
+        {
+            _captureMenuItem.Enabled = !_captureInProgress;
+            _pinClipboardMenuItem.Enabled = !_captureInProgress;
+            _captureSettingsMenuItem.Enabled = !_captureInProgress;
+        };
+        _captureButton.ContextMenuStrip = _captureMenu;
+
         _footer = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -343,9 +428,10 @@ internal sealed class NoteForm : Form
         };
         _footer.Controls.Add(_status);
         _footer.Controls.Add(_themeButton);
-        _footer.Controls.Add(_hotkeyButton);
+        _footer.Controls.Add(_settingsButton);
         _footer.Controls.Add(_syncButton);
         _footer.Controls.Add(_attachButton);
+        _footer.Controls.Add(_captureButton);
 
         Controls.Add(_editorHost);
         Controls.Add(_footer);
@@ -369,8 +455,29 @@ internal sealed class NoteForm : Form
         ApplyTheme();
 
         _trayMenu = new ContextMenuStrip();
+        _trayMenu.ShowItemToolTips = true;
         _trayMenu.Items.Add("显示便签", null, (_, _) => ShowInFront());
         var hideItem = _trayMenu.Items.Add("隐藏便签", null, (_, _) => HideToBack());
+        _trayMenu.Items.Add(new ToolStripSeparator());
+        _trayCaptureItem = new ToolStripMenuItem(
+            "区域截图",
+            null,
+            (_, _) => _ = StartScreenshotAsync());
+        _trayPinItem = new ToolStripMenuItem(
+            "贴图剪贴板图片",
+            null,
+            (_, _) => PinClipboardImage());
+        _trayCaptureSettingsItem = new ToolStripMenuItem(
+            "截图快捷键…",
+            null,
+            (_, _) => ConfigureSnipHotkeys());
+        _trayMenu.Items.Add(_trayCaptureItem);
+        _trayMenu.Items.Add(_trayPinItem);
+        _trayMenu.Items.Add(_trayCaptureSettingsItem);
+        var traySettingsItem = _trayMenu.Items.Add(
+            "设置…",
+            null,
+            (_, _) => OpenSettings());
         _trayMenu.Items.Add(new ToolStripSeparator());
         var syncNowItem = _trayMenu.Items.Add(
             "立即同步",
@@ -386,6 +493,10 @@ internal sealed class NoteForm : Form
         _trayMenu.Opening += (_, _) =>
         {
             hideItem.Enabled = Visible;
+            _trayCaptureItem.Enabled = !_captureInProgress;
+            _trayPinItem.Enabled = !_captureInProgress;
+            _trayCaptureSettingsItem.Enabled = !_captureInProgress;
+            traySettingsItem.Enabled = !_captureInProgress;
             syncNowItem.Enabled = _webDav.IsConfigured && !_syncInProgress;
             syncSettingsItem.Enabled = !_syncInProgress;
         };
@@ -404,6 +515,7 @@ internal sealed class NoteForm : Form
             }
         };
         UpdateHotkeyUi();
+        UpdateSnipHotkeyUi();
         ResumeLayout(true);
     }
 
@@ -421,6 +533,8 @@ internal sealed class NoteForm : Form
             _saveTimer?.Dispose();
             _autoSyncTimer?.Dispose();
             _syncMenu?.Dispose();
+            _captureMenu?.Dispose();
+            _settingsMenu?.Dispose();
             _toolTip.Dispose();
         }
 
@@ -454,8 +568,9 @@ internal sealed class NoteForm : Form
             var height = LogicalToDeviceUnits(26);
             foreach (var (button, minWidth) in new[]
             {
-                (_themeButton, 58), (_hotkeyButton, 62),
+                (_themeButton, 58), (_settingsButton, 62),
                 (_syncButton, 62), (_attachButton, 48),
+                (_captureButton, 44),
             })
             {
                 var text = TextRenderer.MeasureText(button.Text, button.Font,
@@ -487,7 +602,10 @@ internal sealed class NoteForm : Form
     {
         base.OnShown(e);
         ApplyTitleBarTheme();
-        ShowInFront();
+        if (!_suppressShowInFront)
+        {
+            ShowInFront();
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -517,6 +635,8 @@ internal sealed class NoteForm : Form
             _status.Text = _hotkeyText + " 注册失败：已被占用，暂在任务栏显示";
             Text = "便签（" + _hotkeyText + " 不可用）";
         }
+
+        RegisterSnipHotkeys();
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -527,15 +647,26 @@ internal sealed class NoteForm : Form
             _hotkeyRegistered = false;
         }
 
+        UnregisterSnipHotkeys();
         base.OnHandleDestroyed(e);
     }
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == NativeMethods.WmHotKey && m.WParam.ToInt32() == HotKeyId)
+        if (m.Msg == NativeMethods.WmHotKey)
         {
-            ToggleWindow();
-            return;
+            switch (m.WParam.ToInt32())
+            {
+                case HotKeyId:
+                    ToggleWindow();
+                    return;
+                case CaptureHotKeyId:
+                    _ = StartScreenshotAsync();
+                    return;
+                case PinHotKeyId:
+                    PinClipboardImage();
+                    return;
+            }
         }
 
         base.WndProc(ref m);
@@ -577,6 +708,7 @@ internal sealed class NoteForm : Form
         _closing = true;
         _autoSyncTimer.Stop();
         SaveNote();
+        ClosePinnedWindows();
         base.OnFormClosing(e);
     }
 
@@ -611,6 +743,21 @@ internal sealed class NoteForm : Form
             return true;
         }
 
+        if (MatchesHotkey(
+                keyData,
+                _captureHotkeyModifiers,
+                _captureHotkeyKey))
+        {
+            _ = StartScreenshotAsync();
+            return true;
+        }
+
+        if (MatchesHotkey(keyData, _pinHotkeyModifiers, _pinHotkeyKey))
+        {
+            PinClipboardImage();
+            return true;
+        }
+
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
@@ -637,6 +784,251 @@ internal sealed class NoteForm : Form
         _dark = !_dark;
         ApplyTheme();
         SaveSettings();
+    }
+
+    private void OpenSettings()
+    {
+        if (_captureInProgress || _closing || IsDisposed || HasModalDialogOpen())
+        {
+            return;
+        }
+
+        if (!Visible)
+        {
+            ShowInFront();
+        }
+
+        var wasTopMost = TopMost;
+        var accepted = false;
+        _suppressDeactivate = true;
+        TopMost = false;
+        try
+        {
+            using var dialog = new SettingsDialog(
+                _hotkeyModifiers,
+                _hotkeyKey,
+                _captureHotkeyModifiers,
+                _captureHotkeyKey,
+                _pinHotkeyModifiers,
+                _pinHotkeyKey,
+                _snipHideNote,
+                _snipSaveDirectory,
+                _dark)
+            {
+                Owner = this,
+            };
+
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                accepted = ApplySettings(dialog);
+            }
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            TopMost = wasTopMost;
+            Activate();
+            _editorElementHost.Focus();
+            _editor.Focus();
+        }
+
+        if (accepted)
+        {
+            SetStatus("设置已保存");
+        }
+    }
+
+    private bool ApplySettings(SettingsDialog dialog)
+    {
+        var showChanged = !SameHotkey(
+            dialog.ShowModifiers,
+            dialog.ShowKey,
+            _hotkeyModifiers,
+            _hotkeyKey);
+        var captureChanged = !SameHotkey(
+            dialog.CaptureModifiers,
+            dialog.CaptureKey,
+            _captureHotkeyModifiers,
+            _captureHotkeyKey);
+        var pinChanged = !SameHotkey(
+            dialog.PinModifiers,
+            dialog.PinKey,
+            _pinHotkeyModifiers,
+            _pinHotkeyKey);
+
+        var previousShowModifiers = _hotkeyModifiers;
+        var previousShowKey = _hotkeyKey;
+        var previousCaptureModifiers = _captureHotkeyModifiers;
+        var previousCaptureKey = _captureHotkeyKey;
+        var previousPinModifiers = _pinHotkeyModifiers;
+        var previousPinKey = _pinHotkeyKey;
+        var previousShowRegistered = _hotkeyRegistered;
+        var previousCaptureRegistered = _captureHotkeyRegistered;
+        var previousPinRegistered = _pinHotkeyRegistered;
+        string? failed = null;
+
+        if (showChanged || captureChanged || pinChanged)
+        {
+            if (showChanged && _hotkeyRegistered)
+            {
+                NativeMethods.UnregisterHotKey(Handle, HotKeyId);
+                _hotkeyRegistered = false;
+            }
+
+            if (captureChanged && _captureHotkeyRegistered)
+            {
+                NativeMethods.UnregisterHotKey(Handle, CaptureHotKeyId);
+                _captureHotkeyRegistered = false;
+            }
+
+            if (pinChanged && _pinHotkeyRegistered)
+            {
+                NativeMethods.UnregisterHotKey(Handle, PinHotKeyId);
+                _pinHotkeyRegistered = false;
+            }
+
+            if (showChanged)
+            {
+                _hotkeyRegistered = NativeMethods.RegisterHotKey(
+                    Handle,
+                    HotKeyId,
+                    dialog.ShowModifiers,
+                    dialog.ShowKey);
+                if (!_hotkeyRegistered)
+                {
+                    failed = HotkeyDialog.Describe(dialog.ShowModifiers, dialog.ShowKey);
+                }
+            }
+
+            if (failed is null && captureChanged)
+            {
+                _captureHotkeyRegistered = NativeMethods.RegisterHotKey(
+                    Handle,
+                    CaptureHotKeyId,
+                    dialog.CaptureModifiers,
+                    dialog.CaptureKey);
+                if (!_captureHotkeyRegistered)
+                {
+                    failed = HotkeyDialog.Describe(dialog.CaptureModifiers, dialog.CaptureKey);
+                }
+            }
+
+            if (failed is null && pinChanged)
+            {
+                _pinHotkeyRegistered = NativeMethods.RegisterHotKey(
+                    Handle,
+                    PinHotKeyId,
+                    dialog.PinModifiers,
+                    dialog.PinKey);
+                if (!_pinHotkeyRegistered)
+                {
+                    failed = HotkeyDialog.Describe(dialog.PinModifiers, dialog.PinKey);
+                }
+            }
+
+            if (failed is not null)
+            {
+                if (showChanged && _hotkeyRegistered)
+                {
+                    NativeMethods.UnregisterHotKey(Handle, HotKeyId);
+                    _hotkeyRegistered = false;
+                }
+
+                if (captureChanged && _captureHotkeyRegistered)
+                {
+                    NativeMethods.UnregisterHotKey(Handle, CaptureHotKeyId);
+                    _captureHotkeyRegistered = false;
+                }
+
+                if (pinChanged && _pinHotkeyRegistered)
+                {
+                    NativeMethods.UnregisterHotKey(Handle, PinHotKeyId);
+                    _pinHotkeyRegistered = false;
+                }
+
+                if (showChanged && previousShowRegistered)
+                {
+                    _hotkeyRegistered = NativeMethods.RegisterHotKey(
+                        Handle,
+                        HotKeyId,
+                        previousShowModifiers,
+                        previousShowKey);
+                }
+
+                if (captureChanged && previousCaptureRegistered)
+                {
+                    _captureHotkeyRegistered = NativeMethods.RegisterHotKey(
+                        Handle,
+                        CaptureHotKeyId,
+                        previousCaptureModifiers,
+                        previousCaptureKey);
+                }
+
+                if (pinChanged && previousPinRegistered)
+                {
+                    _pinHotkeyRegistered = NativeMethods.RegisterHotKey(
+                        Handle,
+                        PinHotKeyId,
+                        previousPinModifiers,
+                        previousPinKey);
+                }
+
+                UpdateHotkeyUi();
+                SyncWindowAvailability();
+                var message = failed + " 注册失败，可能已被其他程序占用。设置未保存。";
+                SetStatus(message, error: true);
+                MessageBox.Show(
+                    this,
+                    message,
+                    "设置",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return false;
+            }
+
+            _hotkeyModifiers = dialog.ShowModifiers;
+            _hotkeyKey = dialog.ShowKey;
+            _captureHotkeyModifiers = dialog.CaptureModifiers;
+            _captureHotkeyKey = dialog.CaptureKey;
+            _pinHotkeyModifiers = dialog.PinModifiers;
+            _pinHotkeyKey = dialog.PinKey;
+            _hotkeyText = HotkeyDialog.Describe(_hotkeyModifiers, _hotkeyKey);
+            _captureHotkeyText = HotkeyDialog.Describe(
+                _captureHotkeyModifiers,
+                _captureHotkeyKey);
+            _pinHotkeyText = HotkeyDialog.Describe(_pinHotkeyModifiers, _pinHotkeyKey);
+        }
+
+        _snipHideNote = dialog.HideNoteSetting;
+        _snipSaveDirectory = dialog.SaveDirectorySetting;
+        var saved = SaveSettings();
+        SyncWindowAvailability();
+        UpdateHotkeyUi();
+        if (!saved)
+        {
+            SetStatus("设置已应用，但写入 settings.json 失败", error: true);
+        }
+
+        return saved;
+    }
+
+    private void SyncWindowAvailability()
+    {
+        if (_hotkeyRegistered)
+        {
+            if (ShowInTaskbar)
+            {
+                ShowInTaskbar = false;
+            }
+        }
+        else if (!ShowInTaskbar)
+        {
+            ShowInTaskbar = true;
+        }
+
+        Text = _hotkeyRegistered
+            ? "便签"
+            : "便签（" + _hotkeyText + " 不可用）";
     }
 
     private void ChangeHotkey()
@@ -751,8 +1143,724 @@ internal sealed class NoteForm : Form
 
     private void UpdateHotkeyUi()
     {
-        _toolTip.SetToolTip(_hotkeyButton, "更换全局呼出快捷键（当前 " + _hotkeyText + "）");
-        _trayIcon.Text = "DeskNote 便签 · " + _hotkeyText;
+        _toolTip.SetToolTip(_settingsButton, SettingsToolTip);
+        UpdateTrayText();
+        UpdateSnipHotkeyUi();
+    }
+
+    private string SettingsToolTip =>
+        "打开设置：呼出 " + _hotkeyText + "，截图 " + _captureHotkeyText
+        + "（右键可快速调整）";
+
+    private void UpdateTrayText()
+    {
+        if (_trayIcon is null)
+        {
+            return;
+        }
+
+        var text = "DeskNote 便签 · " + _hotkeyText
+            + " · " + _captureHotkeyText + " 截图";
+        _trayIcon.Text = text.Length <= 63
+            ? text
+            : text[..62] + "…";
+    }
+
+    private void NormalizeSnipHotkeys()
+    {
+        if (!SnipHotkeyRules.IsValid(_captureHotkeyModifiers, _captureHotkeyKey)
+            || SameHotkey(
+                _captureHotkeyModifiers,
+                _captureHotkeyKey,
+                _hotkeyModifiers,
+                _hotkeyKey))
+        {
+            _captureHotkeyModifiers = 0;
+            _captureHotkeyKey = NativeMethods.VkF1;
+        }
+
+        if (!SnipHotkeyRules.IsValid(_pinHotkeyModifiers, _pinHotkeyKey)
+            || SameHotkey(
+                _pinHotkeyModifiers,
+                _pinHotkeyKey,
+                _hotkeyModifiers,
+                _hotkeyKey)
+            || SameHotkey(
+                _pinHotkeyModifiers,
+                _pinHotkeyKey,
+                _captureHotkeyModifiers,
+                _captureHotkeyKey))
+        {
+            _pinHotkeyModifiers = 0;
+            _pinHotkeyKey = NativeMethods.VkF3;
+        }
+
+        if (SameHotkey(
+                _pinHotkeyModifiers,
+                _pinHotkeyKey,
+                _captureHotkeyModifiers,
+                _captureHotkeyKey))
+        {
+            _pinHotkeyModifiers = NativeMethods.ModControl | NativeMethods.ModAlt;
+            _pinHotkeyKey = NativeMethods.VkV;
+        }
+    }
+
+    private void RegisterSnipHotkeys()
+    {
+        if (!IsHandleCreated)
+        {
+            return;
+        }
+
+        _captureHotkeyRegistered = NativeMethods.RegisterHotKey(
+            Handle,
+            CaptureHotKeyId,
+            _captureHotkeyModifiers,
+            _captureHotkeyKey);
+        _pinHotkeyRegistered = NativeMethods.RegisterHotKey(
+            Handle,
+            PinHotKeyId,
+            _pinHotkeyModifiers,
+            _pinHotkeyKey);
+        UpdateSnipHotkeyUi();
+    }
+
+    private void UnregisterSnipHotkeys()
+    {
+        if (!IsHandleCreated)
+        {
+            _captureHotkeyRegistered = false;
+            _pinHotkeyRegistered = false;
+            return;
+        }
+
+        if (_captureHotkeyRegistered)
+        {
+            NativeMethods.UnregisterHotKey(Handle, CaptureHotKeyId);
+            _captureHotkeyRegistered = false;
+        }
+
+        if (_pinHotkeyRegistered)
+        {
+            NativeMethods.UnregisterHotKey(Handle, PinHotKeyId);
+            _pinHotkeyRegistered = false;
+        }
+    }
+
+    private void UpdateSnipHotkeyUi()
+    {
+        if (_captureButton is null || _captureMenu is null)
+        {
+            return;
+        }
+
+        var captureHint = _captureHotkeyRegistered
+            ? _captureHotkeyText
+            : _captureHotkeyText + " 不可用";
+
+        _toolTip.SetToolTip(
+            _captureButton,
+            "区域截图（" + captureHint + "）\n右键可贴图或更换快捷键");
+        _captureMenuItem.ShortcutKeyDisplayString = _captureHotkeyText;
+        _captureMenuItem.ToolTipText = _captureHotkeyRegistered
+            ? "截取屏幕区域"
+            : _captureHotkeyText + " 已被其他程序占用，仍可从按钮或托盘截图";
+        _pinClipboardMenuItem.ShortcutKeyDisplayString = _pinHotkeyText;
+        _pinClipboardMenuItem.ToolTipText = _pinHotkeyRegistered
+            ? "把剪贴板中的图片贴到桌面"
+            : _pinHotkeyText + " 已被其他程序占用，仍可从按钮或托盘贴图";
+
+        if (_trayCaptureItem is not null)
+        {
+            _trayCaptureItem.ShortcutKeyDisplayString = _captureHotkeyText;
+            _trayCaptureItem.ToolTipText = _captureHotkeyRegistered
+                ? "截取屏幕区域"
+                : _captureHotkeyText + " 已被其他程序占用，可从按钮或托盘截图";
+        }
+
+        if (_trayPinItem is not null)
+        {
+            _trayPinItem.ShortcutKeyDisplayString = _pinHotkeyText;
+            _trayPinItem.ToolTipText = _pinHotkeyRegistered
+                ? "把剪贴板中的图片贴到桌面"
+                : _pinHotkeyText + " 已被其他程序占用，可从按钮或托盘贴图";
+        }
+
+        if (_trayIcon is not null)
+        {
+            UpdateTrayText();
+        }
+    }
+
+    private void ConfigureSnipHotkeys()
+    {
+        if (_captureInProgress || _closing || HasModalDialogOpen())
+        {
+            return;
+        }
+
+        var previousCaptureModifiers = _captureHotkeyModifiers;
+        var previousCaptureKey = _captureHotkeyKey;
+        var previousPinModifiers = _pinHotkeyModifiers;
+        var previousPinKey = _pinHotkeyKey;
+        var wasTopMost = TopMost;
+        var accepted = false;
+        var captureModifiers = 0u;
+        var captureKey = 0u;
+        var pinModifiers = 0u;
+        var pinKey = 0u;
+
+        UnregisterSnipHotkeys();
+        _suppressDeactivate = true;
+        TopMost = false;
+        try
+        {
+            using var dialog = new SnipHotkeyDialog(
+                _captureHotkeyModifiers,
+                _captureHotkeyKey,
+                _pinHotkeyModifiers,
+                _pinHotkeyKey,
+                _hotkeyModifiers,
+                _hotkeyKey,
+                _dark)
+            {
+                Owner = this,
+            };
+
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                accepted = true;
+                captureModifiers = dialog.CaptureModifiers;
+                captureKey = dialog.CaptureKey;
+                pinModifiers = dialog.PinModifiers;
+                pinKey = dialog.PinKey;
+            }
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            TopMost = wasTopMost;
+            Activate();
+            _editorElementHost.Focus();
+            _editor.Focus();
+            if (!accepted)
+            {
+                RegisterSnipHotkeys();
+                UpdateHotkeyUi();
+            }
+        }
+
+        if (!accepted)
+        {
+            if (!_captureHotkeyRegistered || !_pinHotkeyRegistered)
+            {
+                SetStatus("截图快捷键暂时无法恢复，可能已被其他程序占用", error: true);
+            }
+
+            return;
+        }
+
+        var unchanged = SameHotkey(
+                captureModifiers,
+                captureKey,
+                previousCaptureModifiers,
+                previousCaptureKey)
+            && SameHotkey(
+                pinModifiers,
+                pinKey,
+                previousPinModifiers,
+                previousPinKey);
+
+        _captureHotkeyModifiers = captureModifiers;
+        _captureHotkeyKey = captureKey;
+        _pinHotkeyModifiers = pinModifiers;
+        _pinHotkeyKey = pinKey;
+        _captureHotkeyText = HotkeyDialog.Describe(captureModifiers, captureKey);
+        _pinHotkeyText = HotkeyDialog.Describe(pinModifiers, pinKey);
+        RegisterSnipHotkeys();
+
+        if (_captureHotkeyRegistered && _pinHotkeyRegistered)
+        {
+            SaveSettings();
+            UpdateHotkeyUi();
+            SetStatus(unchanged
+                ? "截图快捷键没有变化"
+                : "截图快捷键已更新：" + _captureHotkeyText + " / " + _pinHotkeyText);
+            return;
+        }
+
+        var failed = !_captureHotkeyRegistered
+            ? _captureHotkeyText
+            : _pinHotkeyText;
+        UnregisterSnipHotkeys();
+        _captureHotkeyModifiers = previousCaptureModifiers;
+        _captureHotkeyKey = previousCaptureKey;
+        _pinHotkeyModifiers = previousPinModifiers;
+        _pinHotkeyKey = previousPinKey;
+        _captureHotkeyText = HotkeyDialog.Describe(
+            _captureHotkeyModifiers,
+            _captureHotkeyKey);
+        _pinHotkeyText = HotkeyDialog.Describe(_pinHotkeyModifiers, _pinHotkeyKey);
+        RegisterSnipHotkeys();
+        UpdateHotkeyUi();
+        SetStatus(failed + " 注册失败，仍使用原快捷键", error: true);
+        MessageBox.Show(
+            this,
+            failed + " 注册失败，可能已被其他程序占用。\n\n已继续使用原来的截图快捷键。",
+            "截图快捷键",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
+        Activate();
+        _editorElementHost.Focus();
+        _editor.Focus();
+    }
+
+    private async Task StartScreenshotAsync()
+    {
+        if (_captureInProgress
+            || _isComposing
+            || _closing
+            || IsDisposed
+            || HasModalDialogOpen())
+        {
+            return;
+        }
+
+        _captureInProgress = true;
+        var wasVisible = Visible;
+        var previousForeground = NativeMethods.GetForegroundWindow();
+        var wasForeground = previousForeground == Handle;
+        var hideNote = _snipHideNote && wasVisible;
+        var resumeAutoSync = false;
+        try
+        {
+            SaveNote();
+            resumeAutoSync = _autoSyncTimer.Enabled;
+            _autoSyncTimer.Stop();
+            if (hideNote)
+            {
+                _suppressDeactivate = true;
+                try
+                {
+                    Hide();
+                }
+                finally
+                {
+                    _suppressDeactivate = false;
+                }
+            }
+
+            await Task.Delay(hideNote ? 180 : 0);
+            if (_closing || IsDisposed)
+            {
+                return;
+            }
+
+            SnipResult? result;
+            using (var screenshot = SnipService.CaptureVirtualScreen(out var screenBounds))
+            using (var overlay = new ScreenCaptureOverlay(
+                screenshot,
+                screenBounds,
+                _snipSaveDirectory))
+            {
+                overlay.ShowDialog();
+                result = overlay.Result;
+            }
+
+            RestoreAfterCapture(hideNote, wasVisible, wasForeground, previousForeground);
+
+            if (result is null || result.Action == SnipAction.Cancel)
+            {
+                return;
+            }
+
+            var image = result.TakeImage();
+            try
+            {
+                switch (result.Action)
+                {
+                    case SnipAction.Copy:
+                        if (image is null)
+                        {
+                            ShowSnipMessage("复制截图失败：截图数据为空", ToolTipIcon.Warning);
+                        }
+                        else if (SnipService.TryCopyToClipboard(image, out var copyError))
+                        {
+                            ShowSnipMessage("截图已复制到剪贴板");
+                        }
+                        else
+                        {
+                            ShowSnipMessage(
+                                "复制截图失败：" + (copyError ?? "无法读取截图"),
+                                ToolTipIcon.Warning);
+                        }
+
+                        break;
+                    case SnipAction.Note:
+                        if (image is null)
+                        {
+                            ShowSnipMessage("加入便签失败：截图数据为空", ToolTipIcon.Warning);
+                        }
+                        else
+                        {
+                            await InsertScreenshotAsync(image);
+                        }
+
+                        break;
+                    case SnipAction.Pin:
+                        if (image is not null
+                            && TryShowPinnedImage(image, result.ScreenBounds))
+                        {
+                            image = null;
+                        }
+
+                        break;
+                    case SnipAction.Save:
+                        ShowSnipMessage("截图已保存：" + result.SavedPath);
+                        break;
+                }
+            }
+            finally
+            {
+                image?.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            RestoreAfterCapture(hideNote, wasVisible, wasForeground, previousForeground);
+
+            ShowSnipMessage("截图失败：" + ex.Message, ToolTipIcon.Warning);
+        }
+        finally
+        {
+            _captureInProgress = false;
+            if (resumeAutoSync && !_closing && !IsDisposed)
+            {
+                ScheduleAutoSync();
+            }
+        }
+    }
+
+    private void PinClipboardImage()
+    {
+        if (_captureInProgress || _closing || IsDisposed || HasModalDialogOpen())
+        {
+            return;
+        }
+
+        try
+        {
+            var image = SnipService.TryReadClipboardImage(out var error);
+            if (image is null)
+            {
+                ShowSnipMessage(
+                    string.IsNullOrEmpty(error)
+                        ? "剪贴板里没有图片。先截图或复制一张图片再试。"
+                        : "读取剪贴板失败：" + error,
+                    ToolTipIcon.Warning);
+                return;
+            }
+
+            if (!TryShowPinnedImage(image, null))
+            {
+                image.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowSnipMessage("贴图失败：" + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private async Task InsertScreenshotAsync(Bitmap image)
+    {
+        await InsertImageAttachmentAsync(image, "截图", bringNoteToFront: true);
+    }
+
+    private async Task InsertClipboardImageAsync()
+    {
+        if (_closing || IsDisposed || HasModalDialogOpen())
+        {
+            return;
+        }
+
+        if (_attachmentBusy)
+        {
+            SetStatus("正在处理其他附件，请稍后再试", error: true);
+            return;
+        }
+
+        var image = SnipService.TryReadClipboardImage(out var error);
+        if (image is null)
+        {
+            SetStatus(
+                "加入便签失败：" + (error ?? "剪贴板里没有图片。"),
+                error: true);
+            return;
+        }
+
+        try
+        {
+            await InsertImageAttachmentAsync(image, "粘贴图片", bringNoteToFront: false);
+        }
+        finally
+        {
+            image.Dispose();
+        }
+    }
+
+    private async Task InsertImageAttachmentAsync(
+        Bitmap image,
+        string prefix,
+        bool bringNoteToFront)
+    {
+        if (_closing || IsDisposed)
+        {
+            return;
+        }
+
+        if (_attachmentBusy)
+        {
+            ShowSnipMessage("正在处理其他附件，请稍后再试", ToolTipIcon.Warning);
+            return;
+        }
+
+        _attachmentBusy = true;
+        _attachButton.Enabled = false;
+        try
+        {
+            if (bringNoteToFront)
+            {
+                ShowInFront();
+            }
+
+            SetStatus("正在把图片加入便签…");
+            var attachment = await _attachmentStore.ImportImageAsync(
+                image,
+                SnipService.GetDefaultFileName(prefix),
+                CancellationToken.None);
+            if (_closing || IsDisposed)
+            {
+                return;
+            }
+
+            InsertAttachment(attachment);
+            SaveNote();
+            if (_dirty)
+            {
+                SetStatus("图片已加入界面，但保存失败，请重试", error: true);
+                return;
+            }
+
+            SetStatus(
+                _webDav.IsConfigured && _webDav.AutoSync
+                    ? "图片已加入便签，正在自动同步…"
+                    : "图片已加入便签：" + attachment.FileName);
+        }
+        catch (Exception ex) when (ex is AttachmentException
+            or IOException
+            or UnauthorizedAccessException
+            or ArgumentException
+            or OutOfMemoryException)
+        {
+            if (!IsDisposed)
+            {
+                SetStatus("加入便签失败：" + ex.Message, error: true);
+                ShowSnipMessage("加入便签失败：" + ex.Message, ToolTipIcon.Warning);
+            }
+        }
+        finally
+        {
+            _attachmentBusy = false;
+            if (!IsDisposed)
+            {
+                _attachButton.Enabled = true;
+            }
+        }
+    }
+
+    private bool TryShowPinnedImage(Bitmap image, Rectangle? bounds)
+    {
+        if (_closing || IsDisposed)
+        {
+            return false;
+        }
+
+        PinnedImageForm? pinned = null;
+        try
+        {
+            pinned = new PinnedImageForm(image, _dark, bounds);
+            pinned.FormClosed += (_, _) => _pinnedWindows.Remove(pinned);
+            _pinnedWindows.Add(pinned);
+            pinned.Show();
+            return true;
+        }
+        catch
+        {
+            if (pinned is null)
+            {
+                image.Dispose();
+            }
+            else
+            {
+                _pinnedWindows.Remove(pinned);
+                pinned.Dispose();
+            }
+
+            throw;
+        }
+    }
+
+    private void ClosePinnedWindows()
+    {
+        foreach (var pinned in _pinnedWindows.ToArray())
+        {
+            pinned.Close();
+        }
+
+        _pinnedWindows.Clear();
+    }
+
+    private void ShowSnipMessage(string text, ToolTipIcon icon = ToolTipIcon.Info)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (Visible)
+        {
+            SetStatus(text, icon is ToolTipIcon.Warning or ToolTipIcon.Error);
+        }
+
+        _trayIcon.ShowBalloonTip(2400, "DeskNote", text, icon);
+    }
+
+    private static bool MatchesHotkey(Keys keyData, uint modifiers, uint key)
+    {
+        var actualKey = (uint)(keyData & Keys.KeyCode);
+        var actualModifiers = 0u;
+        if ((keyData & Keys.Control) != 0)
+        {
+            actualModifiers |= NativeMethods.ModControl;
+        }
+
+        if ((keyData & Keys.Alt) != 0)
+        {
+            actualModifiers |= NativeMethods.ModAlt;
+        }
+
+        if ((keyData & Keys.Shift) != 0)
+        {
+            actualModifiers |= NativeMethods.ModShift;
+        }
+
+        return actualKey == key && actualModifiers == modifiers;
+    }
+
+    private static bool SameHotkey(
+        uint firstModifiers,
+        uint firstKey,
+        uint secondModifiers,
+        uint secondKey) =>
+        firstModifiers == secondModifiers && firstKey == secondKey;
+
+    private bool HasModalDialogOpen()
+    {
+        foreach (Form form in Application.OpenForms)
+        {
+            if (form != this && form.Modal)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void RestoreForegroundWindow(IntPtr window)
+    {
+        if (window == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var foreground = NativeMethods.GetForegroundWindow();
+        var foregroundThread = NativeMethods.GetWindowThreadProcessId(foreground, IntPtr.Zero);
+        var currentThread = NativeMethods.GetCurrentThreadId();
+        var attached = false;
+        try
+        {
+            if (foregroundThread != 0 && foregroundThread != currentThread)
+            {
+                attached = NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+            }
+
+            NativeMethods.SetForegroundWindow(window);
+        }
+        finally
+        {
+            if (attached)
+            {
+                NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
+    }
+
+    private void RestoreAfterScreenshot(
+        bool wasVisible,
+        bool wasForeground,
+        IntPtr previousForeground)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (wasVisible)
+        {
+            if (wasForeground)
+            {
+                ShowInFront();
+                return;
+            }
+
+            ShowInBackground();
+        }
+
+        RestoreForegroundWindow(previousForeground);
+    }
+
+    private void RestoreAfterCapture(
+        bool hideNote,
+        bool wasVisible,
+        bool wasForeground,
+        IntPtr previousForeground)
+    {
+        if (hideNote)
+        {
+            RestoreAfterScreenshot(wasVisible, wasForeground, previousForeground);
+            return;
+        }
+
+        RestoreForegroundWindow(previousForeground);
+    }
+
+    private void ShowInBackground()
+    {
+        _suppressShowInFront = true;
+        _suppressDeactivate = true;
+        try
+        {
+            Show();
+            TopMost = false;
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            _suppressShowInFront = false;
+        }
     }
 
     private void ApplyTheme()
@@ -781,10 +1889,10 @@ internal sealed class NoteForm : Form
         _themeButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
         _themeButton.Text = _dark ? "亮色" : "暗色";
 
-        _hotkeyButton.BackColor = _palette.Footer;
-        _hotkeyButton.ForeColor = _palette.Muted;
-        _hotkeyButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
-        _hotkeyButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
+        _settingsButton.BackColor = _palette.Footer;
+        _settingsButton.ForeColor = _palette.Muted;
+        _settingsButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
+        _settingsButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
 
         _syncButton.BackColor = _palette.Footer;
         _syncButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
@@ -793,6 +1901,10 @@ internal sealed class NoteForm : Form
         _attachButton.ForeColor = _palette.Muted;
         _attachButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
         _attachButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
+        _captureButton.BackColor = _palette.Footer;
+        _captureButton.ForeColor = _palette.Muted;
+        _captureButton.FlatAppearance.MouseOverBackColor = _palette.Hover;
+        _captureButton.FlatAppearance.MouseDownBackColor = _palette.Hover;
         _syncMenu.BackColor = _palette.Paper;
         _syncMenu.ForeColor = _palette.Muted;
         foreach (ToolStripItem item in _syncMenu.Items)
@@ -800,9 +1912,24 @@ internal sealed class NoteForm : Form
             item.ForeColor = _palette.Muted;
         }
 
+        _captureMenu.BackColor = _palette.Paper;
+        _captureMenu.ForeColor = _palette.Muted;
+        foreach (ToolStripItem item in _captureMenu.Items)
+        {
+            item.ForeColor = _palette.Muted;
+        }
+
+        _settingsMenu.BackColor = _palette.Paper;
+        _settingsMenu.ForeColor = _palette.Muted;
+        foreach (ToolStripItem item in _settingsMenu.Items)
+        {
+            item.ForeColor = _palette.Muted;
+        }
+
         _toolTip.SetToolTip(_themeButton, _dark ? "切换到亮色主题（Ctrl+T）" : "切换到暗色主题（Ctrl+T）");
-        _toolTip.SetToolTip(_hotkeyButton, "更换全局呼出快捷键（当前 " + _hotkeyText + "）");
+        _toolTip.SetToolTip(_settingsButton, SettingsToolTip);
         UpdateSyncButton();
+        UpdateSnipHotkeyUi();
 
         if (IsHandleCreated)
         {
@@ -862,6 +1989,24 @@ internal sealed class NoteForm : Form
                         _hotkeyKey = settings.HotkeyKey;
                     }
 
+                    if (SnipHotkeyRules.IsValid(
+                            settings.CaptureHotkeyModifiers,
+                            settings.CaptureHotkeyKey))
+                    {
+                        _captureHotkeyModifiers = settings.CaptureHotkeyModifiers;
+                        _captureHotkeyKey = settings.CaptureHotkeyKey;
+                    }
+
+                    if (SnipHotkeyRules.IsValid(
+                            settings.PinHotkeyModifiers,
+                            settings.PinHotkeyKey))
+                    {
+                        _pinHotkeyModifiers = settings.PinHotkeyModifiers;
+                        _pinHotkeyKey = settings.PinHotkeyKey;
+                    }
+
+                    _snipHideNote = settings.SnipHideNote;
+                    _snipSaveDirectory = settings.SnipSaveDirectory ?? string.Empty;
                     _webDav = settings.WebDav ?? new WebDavSettings();
                     _webDav.PendingAttachmentDeletions ??= [];
                 }
@@ -871,19 +2016,24 @@ internal sealed class NoteForm : Form
         {
         }
 
+        NormalizeSnipHotkeys();
         _hotkeyText = HotkeyDialog.Describe(_hotkeyModifiers, _hotkeyKey);
+        _captureHotkeyText = HotkeyDialog.Describe(_captureHotkeyModifiers, _captureHotkeyKey);
+        _pinHotkeyText = HotkeyDialog.Describe(_pinHotkeyModifiers, _pinHotkeyKey);
     }
 
-    private void SaveSettings()
+    private bool SaveSettings()
     {
         try
         {
             WriteSettings();
+            return true;
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
             _status.ForeColor = Color.FromArgb(196, 92, 78);
             _status.Text = "保存设置失败：" + ex.Message;
+            return false;
         }
     }
 
@@ -908,6 +2058,12 @@ internal sealed class NoteForm : Form
                 Theme = _dark ? "dark" : "light",
                 HotkeyModifiers = _hotkeyModifiers,
                 HotkeyKey = _hotkeyKey,
+                CaptureHotkeyModifiers = _captureHotkeyModifiers,
+                CaptureHotkeyKey = _captureHotkeyKey,
+                PinHotkeyModifiers = _pinHotkeyModifiers,
+                PinHotkeyKey = _pinHotkeyKey,
+                SnipHideNote = _snipHideNote,
+                SnipSaveDirectory = _snipSaveDirectory,
                 WebDav = _webDav,
             },
             new JsonSerializerOptions { WriteIndented = true });
@@ -1914,8 +3070,10 @@ internal sealed class NoteForm : Form
     private void UpdateSyncButton()
     {
         _syncButton.Text = _syncInProgress ? "同步中" : "云同步";
-        _syncButton.Enabled = !_syncInProgress;
-        _syncButton.ForeColor = _webDav.IsConfigured ? _palette.Ink : _palette.Muted;
+        _syncButton.Cursor = _syncInProgress ? Cursors.WaitCursor : Cursors.Hand;
+        _syncButton.ForeColor = _syncInProgress || !_webDav.IsConfigured
+            ? _palette.Muted
+            : _palette.Ink;
         _toolTip.SetToolTip(
             _syncButton,
             _syncInProgress
@@ -1963,10 +3121,12 @@ internal sealed class NoteForm : Form
         foreach (var paragraph in paragraphs)
         {
             var attachment = GetAttachment(paragraph);
+            var visibleText = GetParagraphText(paragraph)
+                .Replace("\uFFFC", string.Empty);
             signatureBuilder
                 .Append(attachment?.ToMarker() ?? string.Empty)
                 .Append('\u001E')
-                .Append(GetParagraphText(paragraph))
+                .Append(visibleText.Trim().Length == 0 ? '0' : '1')
                 .Append('\u001F');
         }
 
@@ -1980,6 +3140,7 @@ internal sealed class NoteForm : Form
         _colorSignature = signature;
 
         var entryIndex = 0;
+        var viewState = CaptureEditorViewState();
 
         _applyingEntryColors = true;
         try
@@ -2008,11 +3169,12 @@ internal sealed class NoteForm : Form
         }
 
         UpdateDocumentWidth();
+        RestoreEditorViewState(viewState);
     }
 
     private void UpdateDocumentWidth()
     {
-        if (_editor.Document is null || _isComposing)
+        if (IsDisposed || _closing || _editor.Document is null || _isComposing)
         {
             return;
         }
@@ -2066,27 +3228,133 @@ internal sealed class NoteForm : Form
         }
 
         var width = Math.Max(GetEditorViewportWidth(), maxWidth + 28);
-        if (double.IsNaN(_editor.Document.PageWidth)
-            || Math.Abs(_editor.Document.PageWidth - width) > 2)
+        var currentWidth = _editor.Document.PageWidth;
+        var isEditing = _editor.IsKeyboardFocusWithin;
+
+        if (!double.IsNaN(currentWidth))
         {
+            var withinTolerance = Math.Abs(currentWidth - width) <= 2;
+            var withinEditingReserve = isEditing
+                && width < currentWidth
+                && width >= currentWidth - DocumentWidthGrowthReserve;
+            if (withinTolerance || withinEditingReserve)
+            {
+                return;
+            }
+
+            if (isEditing && width > currentWidth)
+            {
+                width = Math.Max(width, currentWidth + DocumentWidthGrowthReserve);
+            }
+        }
+
+        if (double.IsNaN(currentWidth) || Math.Abs(currentWidth - width) > 2)
+        {
+            var viewState = CaptureEditorViewState();
             _editor.Document.PageWidth = width;
+            RestoreEditorViewState(viewState);
         }
     }
 
-    private void ScheduleDocumentWidthUpdate() =>
-        _editor.Dispatcher.BeginInvoke(
-            new Action(UpdateDocumentWidth),
-            System.Windows.Threading.DispatcherPriority.Background);
+    private void ScheduleDocumentWidthUpdate()
+    {
+        if (_documentWidthUpdateQueued)
+        {
+            return;
+        }
+
+        _documentWidthUpdateQueued = true;
+        _editor.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _documentWidthUpdateQueued = false;
+            UpdateDocumentWidth();
+        }), System.Windows.Threading.DispatcherPriority.Background);
+    }
 
     private double GetEditorViewportWidth()
     {
-        if (_editor.Template?.FindName("PART_ContentHost", _editor) is WpfScrollViewer viewer
+        if (GetEditorScrollViewer() is { } viewer
             && viewer.ViewportWidth > 0)
         {
             return viewer.ViewportWidth;
         }
 
         return Math.Max(_editor.ActualWidth, 240);
+    }
+
+    private WpfScrollViewer? GetEditorScrollViewer() =>
+        _editor.Template?.FindName("PART_ContentHost", _editor) as WpfScrollViewer;
+
+    private EditorViewState CaptureEditorViewState()
+    {
+        var viewer = GetEditorScrollViewer();
+        return new EditorViewState(
+            viewer,
+            viewer?.HorizontalOffset ?? 0,
+            viewer?.VerticalOffset ?? 0);
+    }
+
+    private void RestoreEditorViewState(EditorViewState state)
+    {
+        if (state.Viewer is null)
+        {
+            return;
+        }
+
+        _editor.UpdateLayout();
+        state.Viewer.UpdateLayout();
+        state.Viewer.ScrollToHorizontalOffset(state.HorizontalOffset);
+        state.Viewer.ScrollToVerticalOffset(state.VerticalOffset);
+        EnsureCaretVisible(state.Viewer);
+    }
+
+    private void EnsureCaretVisible(WpfScrollViewer viewer)
+    {
+        if (!_editor.IsKeyboardFocusWithin
+            || viewer.ViewportWidth <= 0
+            || viewer.ViewportHeight <= 0)
+        {
+            return;
+        }
+
+        var caret = _editor.CaretPosition.GetCharacterRect(
+            System.Windows.Documents.LogicalDirection.Forward);
+        if (caret.IsEmpty)
+        {
+            return;
+        }
+
+        const double padding = 6;
+        var horizontal = viewer.HorizontalOffset;
+        var vertical = viewer.VerticalOffset;
+
+        if (caret.Right > viewer.ViewportWidth - padding)
+        {
+            horizontal += caret.Right - viewer.ViewportWidth + padding;
+        }
+        else if (caret.Left < padding)
+        {
+            horizontal = Math.Max(0, horizontal + caret.Left - padding);
+        }
+
+        if (caret.Bottom > viewer.ViewportHeight - padding)
+        {
+            vertical += caret.Bottom - viewer.ViewportHeight + padding;
+        }
+        else if (caret.Top < padding)
+        {
+            vertical = Math.Max(0, vertical + caret.Top - padding);
+        }
+
+        if (Math.Abs(horizontal - viewer.HorizontalOffset) > 0.5)
+        {
+            viewer.ScrollToHorizontalOffset(horizontal);
+        }
+
+        if (Math.Abs(vertical - viewer.VerticalOffset) > 0.5)
+        {
+            viewer.ScrollToVerticalOffset(vertical);
+        }
     }
 
     private WpfDocument CreateDocument(string text)
@@ -2154,6 +3422,7 @@ internal sealed class NoteForm : Form
 
     private void SetEditorText(string text)
     {
+        _colorSignature = string.Empty;
         _editor.Document = CreateDocument(text);
         _editor.CaretPosition = _editor.Document.ContentStart;
     }
@@ -2280,7 +3549,7 @@ internal sealed class NoteForm : Form
     private void UpdateHint() =>
         _hint.Visible = GetEditorText().Length == 0 && !_editor.IsKeyboardFocusWithin;
 
-    private static void OnPaste(object sender, WpfDataObjectPastingEventArgs e)
+    private void OnPaste(object sender, WpfDataObjectPastingEventArgs e)
     {
         if (e.DataObject.GetDataPresent(WpfDataFormats.UnicodeText))
         {
@@ -2290,9 +3559,32 @@ internal sealed class NoteForm : Form
         {
             e.FormatToApply = WpfDataFormats.Text;
         }
+        else if (HasClipboardImage(e.DataObject))
+        {
+            e.CancelCommand();
+            BeginInvoke((Action)(() => _ = InsertClipboardImageAsync()));
+        }
         else
         {
             e.CancelCommand();
+        }
+    }
+
+    private static bool HasClipboardImage(WpfIDataObject data)
+    {
+        if (data.GetDataPresent(WpfDataFormats.Bitmap)
+            || data.GetDataPresent(WpfDataFormats.Dib))
+        {
+            return true;
+        }
+
+        try
+        {
+            return Clipboard.ContainsImage();
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            return false;
         }
     }
 
@@ -2440,6 +3732,11 @@ internal sealed class NoteForm : Form
 
     private static string NormalizeNewLines(string text) =>
         text.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
+
+    private readonly record struct EditorViewState(
+        WpfScrollViewer? Viewer,
+        double HorizontalOffset,
+        double VerticalOffset);
 
     private sealed record Palette(
         Color Paper,

@@ -10,7 +10,9 @@ internal static class NativeMethods
     public const uint ModControl = 0x0002;
     public const uint ModShift = 0x0004;
     public const uint ModWin = 0x0008;
+    public const uint VkF1 = 0x70;
     public const uint VkF3 = 0x72;
+    public const uint VkV = 0x56;
 
     public const uint SwpNoSize = 0x0001;
     public const uint SwpNoMove = 0x0002;

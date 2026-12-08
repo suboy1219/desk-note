@@ -14,11 +14,12 @@
 
 ## 功能
 
-- **随叫随到**：全局快捷键呼出 / 收起，呼出时置顶并聚焦；默认 `Alt+F3`，可在右下角「快捷键」中更换。
+- **随叫随到**：全局快捷键呼出 / 收起，呼出时置顶并聚焦；默认 `Alt+F3`，可在右下角「设置」中更换。
 - **专注工作**：点击其他软件后取消置顶、沉到底层；平时不显示任务栏按钮。
 - **系统托盘**：点击托盘图标呼出便签；右键可显示、隐藏或退出程序。
+- **截图与贴图**：按 `F1` 或点右下角「截图」框选屏幕区域，可复制、保存为 PNG、贴成置顶浮窗，或作为附件直接加入便签；按 `F3` 把剪贴板图片贴到鼠标附近。贴图支持拖动、缩放、复制、另存和关闭。右下角「设置」中可以调整截图 / 贴图快捷键、默认保存位置，以及截图期间是否暂时隐藏便签；右键「截图」按钮或托盘菜单也可快速更换快捷键。
 - **自动保存**：停止输入约 0.6 秒后保存，失焦或退出时也会保存。
-- **图片 / 文件附件**：点右下角「附件」选择图片或任意文件；每个附件显示回形针图标和文件名，点击后用系统默认程序打开。右键图标可编辑名称、替换文件或删除。附件会随 WebDAV 自动上传和下载，单文件上限 100 MB。
+- **图片 / 文件附件**：点右下角「附件」选择图片或任意文件；也可以直接按 `Ctrl+V`，把剪贴板里的截图或图片加入便签。每个附件显示回形针图标和文件名，点击后用系统默认程序打开。右键图标可编辑名称、替换文件或删除。附件会随 WebDAV 自动上传和下载，单文件上限 100 MB。
 - **可选 WebDAV 云同步**：把 `note.txt` 和附件同步到坚果云、Nextcloud、群晖等兼容服务；启动时和保存后自动同步，也可 `Ctrl+Shift+S` 手动同步，冲突时选择保留本地或远端。
 - **亮色 / 暗色**：`Ctrl+T` 或右下角按钮切换，记住主题偏好。
 - **轻巧编辑**：多行纯文本、Tab、不自动换行（超长行可横向滚动），窗口可拉伸，最小 300 × 220。
@@ -32,8 +33,8 @@
 
 | 文件 | 适合谁 | 运行要求 |
 | --- | --- | --- |
-| `DeskNote-v1.4.3-win-x64-standalone.zip` | 推荐，大多数用户 | 已包含 .NET 运行时 |
-| `DeskNote-v1.4.3-win-x64-framework-dependent.zip` | 已安装 .NET 的用户 | .NET 10 Desktop Runtime x64 |
+| `DeskNote-v1.5.0-win-x64-standalone.zip` | 推荐，大多数用户 | 已包含 .NET 运行时 |
+| `DeskNote-v1.5.0-win-x64-framework-dependent.zip` | 已安装 .NET 的用户 | .NET 10 Desktop Runtime x64 |
 | `SHA256SUMS.txt` | 校验下载文件 | 比对 SHA-256 哈希值 |
 
 支持 Windows 10 / 11 x64，无需安装器。完整包首次运行时会将内嵌本机库解压到临时目录。精简包请安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。
@@ -53,13 +54,19 @@ ArkTS / ArkUI 客户端源码位于 [`harmony/`](harmony/README.md)，提供自�
 | 快捷键 | 操作 |
 | --- | --- |
 | `Alt+F3`（默认，可更换） | 全局呼出 / 收起 |
-| `Esc` | 隐藏窗口 |
+| `F1`（默认，可更换） | 区域截图 |
+| `F3`（默认，可更换） | 贴图剪贴板图片 |
+| `Ctrl+Enter` | 截图选区加入便签（截图过程中） |
+| `Ctrl+V` | 粘贴文本；剪贴板为图片时加入便签 |
+| `Esc` | 取消截图 / 关闭当前贴图 / 隐藏窗口 |
 | `Ctrl+S` | 立即保存 |
 | `Ctrl+Shift+S` | 立即同步（需先配置 WebDAV） |
 | `Ctrl+T` | 切换亮色 / 暗色 |
 | `Alt+F4` 或右上角 `X` | 退出程序 |
 
-点击右下角「快捷键」按钮，直接按下新的组合键（需包含 `Ctrl` 或 `Alt`，`Shift` 可搭配使用），再点「保存」即可生效并自动记住；「恢复默认」可还原为 `Alt+F3`。
+点击右下角「设置」按钮，在「快捷键」中直接按下新的组合键（需包含 `Ctrl` 或 `Alt`，`Shift` 可搭配使用），再点「保存」即可生效并自动记住；「恢复默认」可还原为 `Alt+F3`。
+
+截图快捷键默认为 `F1` 和 `F3`，与 Snipaste 的操作习惯接近；可在「设置」→「截屏」中修改，也可以右键右下角「截图」按钮或使用托盘中的「截图快捷键…」快速调整。截图快捷键支持 `F1`–`F24` 单键，或包含 `Ctrl` / `Alt` 的组合键。框选后按 `Ctrl+Enter` 加入便签、`Enter` 贴图、`Ctrl+C` 复制、`Ctrl+S` 保存，也可以拖动选区边缘调整大小。复制截图后，在便签中按 `Ctrl+V` 也能把图片作为附件插入。
 
 ## 云同步（可选）
 
@@ -101,9 +108,9 @@ ArkTS / ArkUI 客户端源码位于 [`harmony/`](harmony/README.md)，提供自�
 | --- | --- |
 | 便签内容（UTF-8 纯文本） | `%APPDATA%\DeskNote\note.txt` |
 | 附件文件 | `%APPDATA%\DeskNote\attachments\` |
-| 主题、快捷键与 WebDAV 配置 | `%APPDATA%\DeskNote\settings.json` |
+| 主题、快捷键、截图与 WebDAV 配置 | `%APPDATA%\DeskNote\settings.json` |
 
-退出程序后同时复制 `note.txt` 和 `attachments` 文件夹即可完整备份或还原；只复制 `note.txt` 会保留附件图标，但不会包含附件文件本体。更新时替换程序文件即可，数据保存在独立目录。删除 `settings.json` 可恢复默认亮色主题与 `Alt+F3` 快捷键，同时清除 WebDAV 配置；WebDAV 密码不会以明文写入该文件。
+退出程序后同时复制 `note.txt` 和 `attachments` 文件夹即可完整备份或还原；只复制 `note.txt` 会保留附件图标，但不会包含附件文件本体。更新时替换程序文件即可，数据保存在独立目录。删除 `settings.json` 可恢复默认亮色主题与 `Alt+F3`、`F1`、`F3` 快捷键，同时清除 WebDAV 配置；WebDAV 密码不会以明文写入该文件。
 
 ## 从源码构建
 
@@ -121,7 +128,7 @@ dotnet build DeskNote.csproj -c Release
 dotnet run --project tests/SyncTests/SyncTests.csproj -c Release
 ```
 
-编辑器回归检查（使用临时数据目录和模拟输入法事件，不改动个人便签）：
+编辑器与截图回归检查（使用临时数据目录和模拟输入法事件，不改动个人便签）：
 
 ```powershell
 dotnet run --project tests/EditorTests/EditorTests.csproj -c Release
@@ -148,6 +155,12 @@ dotnet publish DeskNote.csproj -c Release -r win-x64 -p:SelfContained=false -p:P
 | `Program.cs` | 程序入口、单实例与启动参数 |
 | `NoteForm.cs` | 编辑、自动保存、主题与窗口行为 |
 | `HotkeyDialog.cs` | 更换全局快捷键的对话框与按键校验 |
+| `SettingsDialog.cs` | 统一设置面板：快捷键、截屏行为与保存位置 |
+| `ScreenCaptureOverlay.cs` | 多显示器截图蒙层、区域选择与截图工具栏 |
+| `PinnedImageForm.cs` | 可拖动、缩放的置顶贴图窗口 |
+| `SnipHotkeyDialog.cs` | 截图与贴图快捷键设置 |
+| `SnipHotkeyRules.cs` | 截图快捷键校验规则 |
+| `SnipService.cs` | 屏幕捕获、裁剪、PNG 保存与剪贴板处理 |
 | `Interop.cs` | Win32 热键、窗口层级与主题接口 |
 | `WebDavClient.cs` | WebDAV 下载、上传、目录创建与错误映射 |
 | `WebDavSyncService.cs` | 同步判断、冲突处理与本地同步状态 |
@@ -164,7 +177,8 @@ dotnet publish DeskNote.csproj -c Release -r win-x64 -p:SelfContained=false -p:P
 - 便签正文仍是纯文本；附件以独立图标条目显示，不提供图片预览、富文本或多页。
 - Windows 桌面版支持 Windows 10 / 11 x64；Android 客户端支持 Android 8.0 及以上，详见 [Android 说明](android/README.md)。手机不提供桌面全局快捷键、系统托盘或常驻后台同步，目前没有 iOS 或网页版本。
 - 云同步仅支持 WebDAV Basic 认证和 `note.txt` 加附件目录，不提供多设备实时协作或历史版本。
-- 默认快捷键 `Alt+F3` 若被其他软件占用，可点击右下角「快捷键」换一个组合。
+- 截图暂不提供涂鸦标注、滚动长截图、OCR 或历史记录；贴图是临时浮窗，退出 DeskNote 后会关闭。
+- 默认快捷键 `Alt+F3` 若被其他软件占用，可点击右下角「设置」换一个组合。
 - 文档提供中英文版本，应用自身的按钮与提示目前为中文。
 
 ## 检测更新
