@@ -1,7 +1,9 @@
-using System.Drawing;
+using System.Collections.Specialized;
 using System.Diagnostics;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -50,6 +52,8 @@ internal sealed class NoteForm : Form
     private const int CaptureHotKeyId = 0x4E32;
     private const int PinHotKeyId = 0x4E33;
     private const int SaveDelayMs = 600;
+    private const int ClipboardCaptureDelayMs = 120;
+    private const int ClipboardResetPollMs = 15000;
     private const double DocumentWidthGrowthReserve = 96;
     private static readonly double[] EntrySizes = [14, 15, 14.5, 15, 14, 14.5];
 
@@ -114,10 +118,16 @@ internal sealed class NoteForm : Form
     private readonly Button _captureButton;
     private readonly Button _syncButton;
     private readonly Button _attachButton;
+    private readonly Button _notesTabButton;
+    private readonly Button _clipboardTabButton;
     private readonly Panel _footer;
     private readonly Panel _editorHost;
+    private readonly Panel _contentHost;
+    private readonly Panel _tabBar;
     private readonly System.Windows.Forms.Timer _saveTimer;
     private readonly System.Windows.Forms.Timer _autoSyncTimer;
+    private readonly System.Windows.Forms.Timer _clipboardCaptureTimer;
+    private readonly System.Windows.Forms.Timer _clipboardResetTimer;
     private readonly ToolTip _toolTip = new();
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
@@ -131,6 +141,11 @@ internal sealed class NoteForm : Form
     private readonly ToolStripMenuItem _trayPinItem;
     private readonly ToolStripMenuItem _trayCaptureSettingsItem;
     private readonly AttachmentStore _attachmentStore;
+    private readonly ClipboardHistoryStore _clipboardStore;
+    private readonly ClipboardHistoryView _clipboardView;
+    private readonly Font _tabFont = new("Microsoft YaHei UI", 10f);
+    private readonly Font _selectedTabFont =
+        new("Microsoft YaHei UI", 10f, FontStyle.Bold);
     private readonly List<PinnedImageForm> _pinnedWindows = [];
     private readonly string _appDirectory;
     private readonly string _notePath;
@@ -154,7 +169,11 @@ internal sealed class NoteForm : Form
     private bool _captureInProgress;
     private bool _captureHotkeyRegistered;
     private bool _pinHotkeyRegistered;
+    private bool _clipboardListenerRegistered;
+    private bool _clipboardTabActive;
     private bool _closing;
+    private int _clipboardCaptureAttempts;
+    private uint _lastClipboardSequence;
     private string _colorSignature = string.Empty;
     private string _savedText = string.Empty;
     private uint _hotkeyModifiers = NativeMethods.ModAlt;
@@ -181,6 +200,7 @@ internal sealed class NoteForm : Form
         _notePath = Path.Combine(_appDirectory, "note.txt");
         _settingsPath = Path.Combine(_appDirectory, "settings.json");
         _attachmentStore = new AttachmentStore(_appDirectory);
+        _clipboardStore = new ClipboardHistoryStore(_appDirectory);
         LoadSettings();
 
         AutoScaleDimensions = new SizeF(96f, 96f);
@@ -433,8 +453,44 @@ internal sealed class NoteForm : Form
         _footer.Controls.Add(_attachButton);
         _footer.Controls.Add(_captureButton);
 
-        Controls.Add(_editorHost);
+        _notesTabButton = CreateTabButton("便签", _tabFont);
+        _notesTabButton.Click += (_, _) => SelectTab(clipboard: false);
+        _clipboardTabButton = CreateTabButton("剪贴板", _tabFont);
+        _clipboardTabButton.Click += (_, _) => SelectTab(clipboard: true);
+        _tabBar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 38,
+        };
+        _tabBar.Controls.Add(_notesTabButton);
+        _tabBar.Controls.Add(_clipboardTabButton);
+        _tabBar.Paint += PaintTabBar;
+
+        _clipboardView = new ClipboardHistoryView(_clipboardStore, _dark)
+        {
+            Dock = DockStyle.Fill,
+            Visible = false,
+        };
+        _clipboardView.CopyRequested += CopyClipboardEntryToClipboard;
+        _clipboardView.StatusChanged += (text, error) =>
+        {
+            if (!IsDisposed)
+            {
+                SetStatus(text, error);
+            }
+        };
+
+        _contentHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+        };
+        _contentHost.Controls.Add(_editorHost);
+        _contentHost.Controls.Add(_clipboardView);
+
+        Controls.Add(_contentHost);
+        Controls.Add(_tabBar);
         Controls.Add(_footer);
+        UpdateTabLayout();
 
         _saveTimer = new System.Windows.Forms.Timer { Interval = SaveDelayMs };
         _saveTimer.Tick += (_, _) =>
@@ -450,6 +506,18 @@ internal sealed class NoteForm : Form
             _autoSyncTimer.Stop();
             _ = SyncNowAsync(manual: false);
         };
+
+        _clipboardCaptureTimer = new System.Windows.Forms.Timer
+        {
+            Interval = ClipboardCaptureDelayMs,
+        };
+        _clipboardCaptureTimer.Tick += (_, _) => CaptureClipboardAfterChange();
+
+        _clipboardResetTimer = new System.Windows.Forms.Timer
+        {
+            Interval = ClipboardResetPollMs,
+        };
+        _clipboardResetTimer.Tick += (_, _) => ClearExpiredClipboardHistory();
 
         ActiveControl = _editorElementHost;
         ApplyTheme();
@@ -517,6 +585,7 @@ internal sealed class NoteForm : Form
         UpdateHotkeyUi();
         UpdateSnipHotkeyUi();
         ResumeLayout(true);
+        _clipboardResetTimer.Start();
     }
 
     protected override void Dispose(bool disposing)
@@ -532,9 +601,13 @@ internal sealed class NoteForm : Form
             _trayMenu?.Dispose();
             _saveTimer?.Dispose();
             _autoSyncTimer?.Dispose();
+            _clipboardCaptureTimer?.Dispose();
+            _clipboardResetTimer?.Dispose();
             _syncMenu?.Dispose();
             _captureMenu?.Dispose();
             _settingsMenu?.Dispose();
+            _tabFont.Dispose();
+            _selectedTabFont.Dispose();
             _toolTip.Dispose();
         }
 
@@ -546,10 +619,21 @@ internal sealed class NoteForm : Form
         base.OnLoad(e);
         UpdateFooterLayout();
         LoadNote();
+        ClearExpiredClipboardHistory();
 
         if (_webDav.IsConfigured && _webDav.AutoSync)
         {
             BeginInvoke((Action)(() => _ = SyncNowAsync(manual: false)));
+        }
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+
+        if (WindowState == FormWindowState.Minimized)
+        {
+            HideToBack();
         }
     }
 
@@ -562,6 +646,7 @@ internal sealed class NoteForm : Form
 
     private void UpdateFooterLayout()
     {
+        UpdateTabLayout();
         _footer.SuspendLayout();
         try
         {
@@ -584,6 +669,354 @@ internal sealed class NoteForm : Form
         finally
         {
             _footer.ResumeLayout(true);
+        }
+    }
+
+    private void UpdateTabLayout()
+    {
+        var height = LogicalToDeviceUnits(38);
+        var padding = LogicalToDeviceUnits(8);
+        var top = LogicalToDeviceUnits(3);
+        var buttonHeight = height - top - LogicalToDeviceUnits(2);
+        _tabBar.Height = height;
+        _notesTabButton.SetBounds(
+            padding,
+            top,
+            LogicalToDeviceUnits(62),
+            buttonHeight);
+        _clipboardTabButton.SetBounds(
+            _notesTabButton.Right + LogicalToDeviceUnits(2),
+            top,
+            LogicalToDeviceUnits(86),
+            buttonHeight);
+        _tabBar.Invalidate();
+    }
+
+    private Button CreateTabButton(string text, Font font)
+    {
+        var button = new Button
+        {
+            Text = text,
+            Font = font,
+            FlatStyle = FlatStyle.Flat,
+            TextAlign = ContentAlignment.MiddleCenter,
+            TabStop = false,
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false,
+        };
+        button.FlatAppearance.BorderSize = 0;
+        return button;
+    }
+
+    private void PaintTabBar(object? sender, PaintEventArgs e)
+    {
+        var height = _tabBar.ClientSize.Height;
+        if (height <= 0)
+        {
+            return;
+        }
+
+        using var linePen = new Pen(_palette.Hover);
+        e.Graphics.DrawLine(linePen, 0, height - 1, _tabBar.ClientSize.Width, height - 1);
+
+        var selected = _clipboardTabActive
+            ? _clipboardTabButton
+            : _notesTabButton;
+        using var accentPen = new Pen(
+            _palette.Ink,
+            Math.Max(1f, LogicalToDeviceUnits(2)));
+        e.Graphics.DrawLine(
+            accentPen,
+            selected.Left,
+            height - 2,
+            selected.Right - 1,
+            height - 2);
+    }
+
+    private void ApplyTabAppearance()
+    {
+        foreach (var (button, selected) in new[]
+        {
+            (_notesTabButton, !_clipboardTabActive),
+            (_clipboardTabButton, _clipboardTabActive),
+        })
+        {
+            button.BackColor = _palette.Paper;
+            button.ForeColor = selected ? _palette.Ink : _palette.Muted;
+            button.Font = selected ? _selectedTabFont : _tabFont;
+            button.FlatAppearance.MouseOverBackColor = _palette.Hover;
+            button.FlatAppearance.MouseDownBackColor = _palette.Hover;
+        }
+
+        _tabBar.Invalidate();
+    }
+
+    private void SelectTab(bool clipboard)
+    {
+        if (_clipboardTabActive == clipboard)
+        {
+            FocusActiveTab();
+            return;
+        }
+
+        var noteSaveFailed = false;
+        if (clipboard)
+        {
+            var hadUnsavedNote = _dirty;
+            SaveNote();
+            noteSaveFailed = hadUnsavedNote && _dirty;
+        }
+
+        _clipboardTabActive = clipboard;
+        _editorHost.Visible = !clipboard;
+        _clipboardView.Visible = clipboard;
+        _syncButton.Visible = !clipboard;
+        _attachButton.Visible = !clipboard;
+        _captureButton.Visible = !clipboard;
+
+        if (clipboard)
+        {
+            _clipboardView.BringToFront();
+            _clipboardView.RefreshHistory();
+            if (!noteSaveFailed)
+            {
+                SetStatus("剪贴板历史 · 每天 23:00 自动清空");
+            }
+        }
+        else
+        {
+            _editorHost.BringToFront();
+            SetStatus(_hotkeyText + " 呼出 · 失焦自动靠后 · 内容自动保存");
+        }
+
+        _footer.PerformLayout();
+        ApplyTabAppearance();
+        FocusActiveTab();
+    }
+
+    private void FocusActiveTab()
+    {
+        if (_clipboardTabActive)
+        {
+            _clipboardView.FocusSearch();
+            return;
+        }
+
+        _editorElementHost.Focus();
+        _editor.Focus();
+        WpfKeyboard.Focus(_editor);
+    }
+
+    private void QueueClipboardCapture()
+    {
+        if (_closing || IsDisposed || !_clipboardListenerRegistered)
+        {
+            return;
+        }
+
+        _clipboardCaptureAttempts = 0;
+        _clipboardCaptureTimer.Stop();
+        _clipboardCaptureTimer.Start();
+    }
+
+    private void CaptureClipboardAfterChange()
+    {
+        _clipboardCaptureTimer.Stop();
+        if (_closing || IsDisposed || !_clipboardListenerRegistered)
+        {
+            return;
+        }
+
+        var sequence = NativeMethods.GetClipboardSequenceNumber();
+        if (sequence != 0 && sequence == _lastClipboardSequence)
+        {
+            return;
+        }
+
+        try
+        {
+            var entry = ReadClipboardEntry(DateTime.Now);
+            if (sequence != 0)
+            {
+                _lastClipboardSequence = sequence;
+            }
+
+            if (entry is null)
+            {
+                return;
+            }
+
+            if (_clipboardTabActive)
+            {
+                _clipboardView.NotifyEntryAdded();
+            }
+
+            if (!string.IsNullOrEmpty(_clipboardStore.LastError))
+            {
+                SetStatus(_clipboardStore.LastError, error: true);
+            }
+            else if (_clipboardTabActive)
+            {
+                SetStatus(
+                    "已记录" + DescribeClipboardEntry(entry)
+                    + " · 共 " + _clipboardStore.Entries.Count + " 条");
+            }
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            _clipboardCaptureAttempts++;
+            if (_clipboardCaptureAttempts < 4)
+            {
+                _clipboardCaptureTimer.Start();
+            }
+        }
+    }
+
+    private ClipboardHistoryEntry? ReadClipboardEntry(DateTime copiedAt)
+    {
+        var data = Clipboard.GetDataObject();
+        if (data is null)
+        {
+            return null;
+        }
+
+        if (data.GetDataPresent(DataFormats.FileDrop))
+        {
+            var fileData = data.GetData(DataFormats.FileDrop);
+            var files = fileData as string[]
+                ?? (fileData as StringCollection)?.Cast<string>().ToArray();
+            if (files is { Length: > 0 })
+            {
+                return _clipboardStore.AddFiles(files, copiedAt);
+            }
+        }
+
+        var text = data.GetDataPresent(DataFormats.UnicodeText)
+            ? data.GetData(DataFormats.UnicodeText) as string
+            : null;
+        text ??= data.GetDataPresent(DataFormats.Text)
+            ? data.GetData(DataFormats.Text) as string
+            : null;
+        if (!string.IsNullOrEmpty(text))
+        {
+            return _clipboardStore.AddText(text, copiedAt);
+        }
+
+        if (data.GetDataPresent(DataFormats.Bitmap)
+            || data.GetDataPresent(DataFormats.Dib))
+        {
+            using var image = Clipboard.GetImage();
+            if (image is not null)
+            {
+                return _clipboardStore.AddImage(image, copiedAt);
+            }
+        }
+
+        return null;
+    }
+
+    private void CopyClipboardEntryToClipboard(ClipboardHistoryEntry entry)
+    {
+        if (_closing || IsDisposed)
+        {
+            return;
+        }
+
+        string? error = null;
+        var copied = false;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                SetClipboardEntry(entry);
+                copied = true;
+                break;
+            }
+            catch (Exception ex) when (ex is ExternalException
+                or IOException
+                or UnauthorizedAccessException
+                or ArgumentException
+                or InvalidOperationException)
+            {
+                error = ex.Message;
+                if (attempt < 3)
+                {
+                    System.Threading.Thread.Sleep(50);
+                }
+            }
+        }
+
+        if (!copied)
+        {
+            SetStatus("复制失败：" + (error ?? "剪贴板暂时不可用"), error: true);
+            return;
+        }
+
+        _lastClipboardSequence = NativeMethods.GetClipboardSequenceNumber();
+        SetStatus("已复制" + DescribeClipboardEntry(entry) + "到剪贴板");
+    }
+
+    private void SetClipboardEntry(ClipboardHistoryEntry entry)
+    {
+        switch (entry.Kind)
+        {
+            case ClipboardEntryKind.Text:
+                Clipboard.SetText(entry.Text ?? string.Empty, TextDataFormat.UnicodeText);
+                break;
+
+            case ClipboardEntryKind.Files:
+                var files = new StringCollection();
+                files.AddRange(entry.Files.ToArray());
+                Clipboard.SetFileDropList(files);
+                break;
+
+            case ClipboardEntryKind.Image:
+                var path = _clipboardStore.GetImagePath(entry);
+                if (path is null)
+                {
+                    throw new FileNotFoundException("图片文件已丢失。");
+                }
+
+                using (var stream = File.OpenRead(path))
+                using (var source = Image.FromStream(stream))
+                using (var image = SnipService.Clone(source))
+                {
+                    Clipboard.SetImage(image);
+                }
+
+                break;
+        }
+    }
+
+    private static string DescribeClipboardEntry(ClipboardHistoryEntry entry) =>
+        entry.Kind switch
+        {
+            ClipboardEntryKind.Text => "文本",
+            ClipboardEntryKind.Image => "图片",
+            ClipboardEntryKind.Files => "文件",
+            _ => "内容",
+        };
+
+    private void ClearExpiredClipboardHistory()
+    {
+        if (_closing || IsDisposed)
+        {
+            return;
+        }
+
+        var removed = _clipboardView.ClearExpired(DateTime.Now);
+        if (removed <= 0)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(_clipboardStore.LastError))
+        {
+            SetStatus(_clipboardStore.LastError, error: true);
+        }
+        else if (_clipboardTabActive)
+        {
+            SetStatus("已按每日 23:00 计划清空 " + removed + " 条剪贴板记录");
         }
     }
 
@@ -637,10 +1070,17 @@ internal sealed class NoteForm : Form
         }
 
         RegisterSnipHotkeys();
+        _clipboardListenerRegistered = NativeMethods.AddClipboardFormatListener(Handle);
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        if (_clipboardListenerRegistered)
+        {
+            NativeMethods.RemoveClipboardFormatListener(Handle);
+            _clipboardListenerRegistered = false;
+        }
+
         if (_hotkeyRegistered)
         {
             NativeMethods.UnregisterHotKey(Handle, HotKeyId);
@@ -653,6 +1093,12 @@ internal sealed class NoteForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == NativeMethods.WmClipboardUpdate)
+        {
+            QueueClipboardCapture();
+            return;
+        }
+
         if (m.Msg == NativeMethods.WmHotKey)
         {
             switch (m.WParam.ToInt32())
@@ -707,6 +1153,8 @@ internal sealed class NoteForm : Form
     {
         _closing = true;
         _autoSyncTimer.Stop();
+        _clipboardCaptureTimer.Stop();
+        _clipboardResetTimer.Stop();
         SaveNote();
         ClosePinnedWindows();
         base.OnFormClosing(e);
@@ -828,8 +1276,7 @@ internal sealed class NoteForm : Form
             _suppressDeactivate = false;
             TopMost = wasTopMost;
             Activate();
-            _editorElementHost.Focus();
-            _editor.Focus();
+            FocusActiveTab();
         }
 
         if (accepted)
@@ -1096,8 +1543,7 @@ internal sealed class NoteForm : Form
         }
 
         Activate();
-        _editorElementHost.Focus();
-        _editor.Focus();
+        FocusActiveTab();
     }
 
     private bool TryRegisterHotkey(uint modifiers, uint key)
@@ -1342,8 +1788,7 @@ internal sealed class NoteForm : Form
             _suppressDeactivate = false;
             TopMost = wasTopMost;
             Activate();
-            _editorElementHost.Focus();
-            _editor.Focus();
+            FocusActiveTab();
             if (!accepted)
             {
                 RegisterSnipHotkeys();
@@ -1412,8 +1857,7 @@ internal sealed class NoteForm : Form
             MessageBoxButtons.OK,
             MessageBoxIcon.Warning);
         Activate();
-        _editorElementHost.Focus();
-        _editor.Focus();
+        FocusActiveTab();
     }
 
     private async Task StartScreenshotAsync()
@@ -1433,6 +1877,7 @@ internal sealed class NoteForm : Form
         var wasForeground = previousForeground == Handle;
         var hideNote = _snipHideNote && wasVisible;
         var resumeAutoSync = false;
+        var pinnedTopMostSuspended = false;
         try
         {
             SaveNote();
@@ -1456,6 +1901,9 @@ internal sealed class NoteForm : Form
             {
                 return;
             }
+
+            SuspendPinnedTopMostGuard();
+            pinnedTopMostSuspended = true;
 
             SnipResult? result;
             using (var screenshot = SnipService.CaptureVirtualScreen(out var screenBounds))
@@ -1534,6 +1982,11 @@ internal sealed class NoteForm : Form
         }
         finally
         {
+            if (pinnedTopMostSuspended)
+            {
+                ResumePinnedTopMostGuard();
+            }
+
             _captureInProgress = false;
             if (resumeAutoSync && !_closing && !IsDisposed)
             {
@@ -1722,6 +2175,22 @@ internal sealed class NoteForm : Form
         _pinnedWindows.Clear();
     }
 
+    private void SuspendPinnedTopMostGuard()
+    {
+        foreach (var pinned in _pinnedWindows.ToArray())
+        {
+            pinned.SuspendTopMostGuard();
+        }
+    }
+
+    private void ResumePinnedTopMostGuard()
+    {
+        foreach (var pinned in _pinnedWindows.ToArray())
+        {
+            pinned.ResumeTopMostGuard();
+        }
+    }
+
     private void ShowSnipMessage(string text, ToolTipIcon icon = ToolTipIcon.Info)
     {
         if (IsDisposed)
@@ -1868,6 +2337,7 @@ internal sealed class NoteForm : Form
         _palette = _dark ? DarkPalette : LightPalette;
 
         BackColor = _palette.Paper;
+        _contentHost.BackColor = _palette.Paper;
         _editorHost.BackColor = _palette.Paper;
         _editorElementHost.BackColor = _palette.Paper;
         _editor.Background = ToBrush(_palette.Paper);
@@ -1882,6 +2352,9 @@ internal sealed class NoteForm : Form
         _footer.BackColor = _palette.Footer;
         _status.BackColor = _palette.Footer;
         _status.ForeColor = _palette.Muted;
+        _tabBar.BackColor = _palette.Paper;
+        _clipboardView.ApplyTheme(_dark);
+        ApplyTabAppearance();
 
         _themeButton.BackColor = _palette.Footer;
         _themeButton.ForeColor = _palette.Muted;
@@ -2099,9 +2572,7 @@ internal sealed class NoteForm : Form
 
             TopMost = true;
             ForceForeground();
-            _editorElementHost.Focus();
-            _editor.Focus();
-            WpfKeyboard.Focus(_editor);
+            FocusActiveTab();
         }
         finally
         {
@@ -2275,8 +2746,7 @@ internal sealed class NoteForm : Form
             _suppressDeactivate = false;
             TopMost = wasTopMost;
             Activate();
-            _editorElementHost.Focus();
-            _editor.Focus();
+            FocusActiveTab();
         }
 
         if (string.IsNullOrEmpty(selectedPath))
@@ -2467,7 +2937,7 @@ internal sealed class NoteForm : Form
             _suppressDeactivate = false;
             TopMost = wasTopMost;
             Activate();
-            _editorElementHost.Focus();
+            FocusActiveTab();
         }
 
         if (!accepted || string.IsNullOrWhiteSpace(editedName))
@@ -2698,8 +3168,7 @@ internal sealed class NoteForm : Form
             _suppressDeactivate = false;
             TopMost = wasTopMost;
             Activate();
-            _editorElementHost.Focus();
-            _editor.Focus();
+            FocusActiveTab();
         }
     }
 
@@ -2808,8 +3277,7 @@ internal sealed class NoteForm : Form
             _suppressDeactivate = false;
             TopMost = wasTopMost;
             Activate();
-            _editorElementHost.Focus();
-            _editor.Focus();
+            FocusActiveTab();
         }
 
         if (!accepted)
@@ -3021,8 +3489,7 @@ internal sealed class NoteForm : Form
             _suppressDeactivate = false;
             TopMost = wasTopMost;
             Activate();
-            _editorElementHost.Focus();
-            _editor.Focus();
+            FocusActiveTab();
         }
     }
 
@@ -3104,8 +3571,7 @@ internal sealed class NoteForm : Form
             _suppressDeactivate = false;
             TopMost = wasTopMost;
             Activate();
-            _editorElementHost.Focus();
-            _editor.Focus();
+            FocusActiveTab();
         }
     }
 

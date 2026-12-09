@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -142,7 +143,9 @@ internal static class Program
 
             RunSnipChecks();
             RunScreenshotAnnotationChecks();
+            RunPinnedTopMostChecks();
             RunSettingsChecks();
+            RunClipboardHistoryChecks();
             RunImageImportChecks();
         }
         finally
@@ -398,6 +401,51 @@ internal static class Program
         return false;
     }
 
+    private static void RunPinnedTopMostChecks()
+    {
+        var assembly = Assembly.Load("DeskNote");
+        var pinnedType = assembly.GetType("DeskNote.PinnedImageForm")!;
+        var ensureTopMost = pinnedType.GetMethod("EnsureTopMost", Private)!;
+        var topMostTick = pinnedType.GetMethod("OnTopMostTimerTick", Private)!;
+
+        using var source = new Bitmap(120, 80);
+        using var pinned = (Form)Activator.CreateInstance(
+            pinnedType,
+            new object[] { source, false, new Rectangle(20, 20, 120, 80) })!;
+        pinned.Show();
+        System.Windows.Forms.Application.DoEvents();
+
+        var timer = (System.Windows.Forms.Timer)pinnedType
+            .GetField("_topMostTimer", Private)!
+            .GetValue(pinned)!;
+        Check(timer.Enabled && timer.Interval == 100,
+            "pinned image starts a fast topmost watchdog after showing");
+
+        for (var index = 0; index < 6; index++)
+        {
+            topMostTick.Invoke(pinned, null);
+        }
+
+        Check(timer.Interval == 1000,
+            "pinned image settles into a low-frequency topmost watchdog");
+
+        pinned.TopMost = false;
+        System.Windows.Forms.Application.DoEvents();
+        ensureTopMost.Invoke(pinned, null);
+        System.Windows.Forms.Application.DoEvents();
+        var style = GetWindowLong(pinned.Handle, GwlExStyle);
+        Check(pinned.TopMost && (style & WsExTopMost) != 0,
+            "pinned image can reassert its always-on-top window style");
+
+        pinned.Close();
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    private const int GwlExStyle = -20;
+    private const int WsExTopMost = 0x00000008;
+
     private static void RunSettingsChecks()
     {
         var directory = Path.Combine(
@@ -486,6 +534,88 @@ internal static class Program
                 .Invoke(store, new[] { attachment })!;
             Check(File.Exists(path) && new FileInfo(path).Length > 0,
                 "image import writes an attachment file");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static void RunClipboardHistoryChecks()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "DeskNote.ClipboardTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var assembly = Assembly.Load("DeskNote");
+            var storeType = assembly.GetType("DeskNote.ClipboardHistoryStore")!;
+            var store = Activator.CreateInstance(storeType, new object[] { directory })!;
+            var addText = storeType.GetMethod("AddText")!;
+            var entriesProperty = storeType.GetProperty("Entries")!;
+
+            System.Collections.IList Entries(object target) =>
+                (System.Collections.IList)entriesProperty.GetValue(target)!;
+
+            var now = DateTime.Now;
+            var boundary = (DateTime)CallStatic(
+                storeType,
+                "GetLatestResetBoundary",
+                now)!;
+            var current = now.AddMinutes(1);
+            addText.Invoke(store, new object?[] { "过期记录", boundary.AddMinutes(-1) });
+            addText.Invoke(store, new object?[] { "同一段内容", current });
+            addText.Invoke(store, new object?[] { "同一段内容", current });
+            Check(Entries(store).Count == 3, "every clipboard copy is kept, including duplicates");
+
+            var removed = (int)storeType.GetMethod("ClearDue")!.Invoke(store, new object[] { now })!;
+            Check(removed == 1 && Entries(store).Count == 2,
+                "daily cutoff only clears records before the latest 23:00 boundary");
+
+            var reloaded = Activator.CreateInstance(storeType, new object[] { directory })!;
+            var reloadedEntries = Entries(reloaded);
+            Check(reloadedEntries.Count == 2,
+                "clipboard history survives an app restart");
+
+            using (var image = new Bitmap(16, 12))
+            {
+                storeType.GetMethod("AddImage")!.Invoke(store, new object?[] { image, current });
+            }
+
+            var imageEntry = Entries(store)[0]!;
+            var imagePath = (string?)storeType.GetMethod("GetImagePath")!
+                .Invoke(store, new[] { imageEntry });
+            Check(imagePath is not null && File.Exists(imagePath),
+                "copied images are stored outside the history index");
+
+            storeType.GetMethod("AddFiles")!.Invoke(
+                store,
+                new object?[]
+                {
+                    new[] { @"C:\Temp\desk-note-a.txt", @"C:\Temp\desk-note-b.pdf" },
+                    current,
+                });
+            Check(Entries(store).Count == 4,
+                "copied file lists are added to clipboard history");
+
+            var cleared = (int)storeType.GetMethod("ClearAll")!.Invoke(store, null)!;
+            Check(cleared == 4 && Entries(store).Count == 0 && !File.Exists(imagePath),
+                "clearing clipboard history also removes copied image files");
+
+            addText.Invoke(store, new object?[] { "启动前遗留", boundary.AddMinutes(-1) });
+            var startupStore = Activator.CreateInstance(storeType, new object[] { directory })!;
+            Check(Entries(startupStore).Count == 0,
+                "startup cleanup removes records older than the latest 23:00 boundary");
+
+            const string boundaryMessage = "23:00 boundary selects the expected day";
+            var beforeReset = new DateTime(2026, 12, 9, 22, 59, 0);
+            var afterReset = new DateTime(2026, 12, 9, 23, 0, 0);
+            Check((DateTime)CallStatic(storeType, "GetLatestResetBoundary", beforeReset)!
+                == new DateTime(2026, 12, 8, 23, 0, 0), boundaryMessage);
+            Check((DateTime)CallStatic(storeType, "GetLatestResetBoundary", afterReset)!
+                == new DateTime(2026, 12, 9, 23, 0, 0), boundaryMessage);
         }
         finally
         {

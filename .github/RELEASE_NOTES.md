@@ -1,16 +1,16 @@
-## DeskNote v1.5.1
+## DeskNote v1.6.0
 
-### 截图标注
+### 剪贴板历史
 
-- 截图工具栏新增「方框」「直线」，可在选区内直接标注。
-- 按 `Ctrl+Z` 撤销上一条标注；再次点击当前工具或按 `Esc` 退出标注模式。
-- 标注会一并写入复制、保存、贴图和加入便签的截图结果。
+- 窗口顶部新增「便签 / 剪贴板」切换。DeskNote 运行期间会自动记录从任意程序复制的文本、图片和文件列表。
+- 剪贴板记录支持搜索、点「复制」或双击复制回系统剪贴板，也可右键删除单条记录。
+- 点「清空」立即清空全部记录；历史还会在每天 23:00 自动清空，若当时程序未运行，下次启动会补清过期记录。
+- 剪贴板历史保存在本机，不上传 WebDAV。文本和文件路径写入 `clipboard-history.json`，图片以 PNG 保存在 `clipboard-images\`。
 
-### 更快复制
+### 贴图
 
-- 框选后单击选区外，会自动复制截图并关闭截屏，不再需要点「复制」。
-- 在选区外拖动仍会开始新的框选，方便重新选择区域。
-- `Esc`、右键和「取消」仍保持取消截图的原有行为。
+- 贴图窗口新增置顶守护，在截图、菜单和对话框操作后仍能恢复并保持置顶。
+- 打开贴图右键菜单、保存对话框或提示框时会暂时暂停置顶守护，避免浮窗遮挡操作。
 
 ### 下载与更新
 
@@ -20,14 +20,14 @@
 
 ### 验证
 
-- 37 项编辑器与截图回归检查。
+- 49 项编辑器、截图与剪贴板回归检查。
 - 10 项桌面同步检查。
 - Windows Release 构建、两种 Windows x64 包打包与 GitHub Release 发布通过。
 
 ### English
 
-DeskNote v1.5.1 makes screenshot annotation and copying faster. Use the new **方框** (rectangle) and **直线** (line) tools to mark a selection; press `Ctrl+Z` to undo the latest annotation, and annotations are included when you copy, save, pin, or attach the screenshot.
+DeskNote v1.6.0 adds clipboard history. Switch between the **便签 / 剪贴板** tabs at the top of the window. While DeskNote is running, it records text, images, and file lists copied from any app. Search the history, click **复制** or double-click an entry to copy it back, or right-click to delete one item. **清空** clears everything immediately, and the history also clears automatically every day at 23:00; if DeskNote was not running at that time, stale records are removed on the next launch.
 
-After selecting a region, a single click outside the selection now copies it and closes the overlay, so there is no need to click **复制**. Dragging outside the selection still starts a new selection, and `Esc`, right-click, and **取消** continue to discard the capture.
+Clipboard history stays on this computer and is not uploaded to WebDAV. Text and file paths are stored in `clipboard-history.json`, and images are saved as PNG files under `clipboard-images\`. This release also adds a topmost guard for pinned images so they return to the front after screenshots, menus, and dialogs.
 
 This release provides Windows x64 packages only; Android and HarmonyOS packages are not included. Windows updates preserve notes and settings.

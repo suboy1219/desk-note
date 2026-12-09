@@ -17,6 +17,7 @@
 - **随叫随到**：全局快捷键呼出 / 收起，呼出时置顶并聚焦；默认 `Alt+F3`，可在右下角「设置」中更换。
 - **专注工作**：点击其他软件后取消置顶、沉到底层；平时不显示任务栏按钮。
 - **系统托盘**：点击托盘图标呼出便签；右键可显示、隐藏或退出程序。
+- **剪贴板历史**：窗口顶部可切换「便签 / 剪贴板」tab。DeskNote 运行期间会自动记录从任意程序复制的文本、图片和文件列表；可搜索、点「复制」或双击记录复制回系统剪贴板，也可右键删除单条。点「清空」立即清空，历史还会在每天晚上 23:00 自动清空；若当时程序未运行，下次启动会补清过期记录。
 - **截图与贴图**：按 `F1` 或点右下角「截图」框选屏幕区域，可用「方框」「直线」在截图上标注，再复制、保存为 PNG、贴成置顶浮窗，或作为附件直接加入便签；按 `F3` 把剪贴板图片贴到鼠标附近。贴图支持拖动、缩放、复制、另存和关闭。右下角「设置」中可以调整截图 / 贴图快捷键、默认保存位置，以及截图期间是否暂时隐藏便签；右键「截图」按钮或托盘菜单也可快速更换快捷键。
 - **自动保存**：停止输入约 0.6 秒后保存，失焦或退出时也会保存。
 - **图片 / 文件附件**：点右下角「附件」选择图片或任意文件；也可以直接按 `Ctrl+V`，把剪贴板里的截图或图片加入便签。每个附件显示回形针图标和文件名，点击后用系统默认程序打开。右键图标可编辑名称、替换文件或删除。附件会随 WebDAV 自动上传和下载，单文件上限 100 MB。
@@ -33,8 +34,8 @@
 
 | 文件 | 适合谁 | 运行要求 |
 | --- | --- | --- |
-| `DeskNote-v1.5.1-win-x64-standalone.zip` | 推荐，大多数用户 | 已包含 .NET 运行时 |
-| `DeskNote-v1.5.1-win-x64-framework-dependent.zip` | 已安装 .NET 的用户 | .NET 10 Desktop Runtime x64 |
+| `DeskNote-v1.6.0-win-x64-standalone.zip` | 推荐，大多数用户 | 已包含 .NET 运行时 |
+| `DeskNote-v1.6.0-win-x64-framework-dependent.zip` | 已安装 .NET 的用户 | .NET 10 Desktop Runtime x64 |
 | `SHA256SUMS.txt` | 校验下载文件 | 比对 SHA-256 哈希值 |
 
 支持 Windows 10 / 11 x64，无需安装器。完整包首次运行时会将内嵌本机库解压到临时目录。精简包请安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。
@@ -109,9 +110,13 @@ ArkTS / ArkUI 客户端源码位于 [`harmony/`](harmony/README.md)，提供自�
 | --- | --- |
 | 便签内容（UTF-8 纯文本） | `%APPDATA%\DeskNote\note.txt` |
 | 附件文件 | `%APPDATA%\DeskNote\attachments\` |
+| 剪贴板历史索引（UTF-8 JSON） | `%APPDATA%\DeskNote\clipboard-history.json` |
+| 剪贴板图片 | `%APPDATA%\DeskNote\clipboard-images\` |
 | 主题、快捷键、截图与 WebDAV 配置 | `%APPDATA%\DeskNote\settings.json` |
 
 退出程序后同时复制 `note.txt` 和 `attachments` 文件夹即可完整备份或还原；只复制 `note.txt` 会保留附件图标，但不会包含附件文件本体。更新时替换程序文件即可，数据保存在独立目录。删除 `settings.json` 可恢复默认亮色主题与 `Alt+F3`、`F1`、`F3` 快捷键，同时清除 WebDAV 配置；WebDAV 密码不会以明文写入该文件。
+
+剪贴板历史独立于便签，不上传 WebDAV。历史文本和文件路径以本机明文保存在 `clipboard-history.json`，图片以 PNG 保存；每天 23:00 会自动删除这些记录和对应图片。
 
 ## 从源码构建
 
@@ -129,7 +134,7 @@ dotnet build DeskNote.csproj -c Release
 dotnet run --project tests/SyncTests/SyncTests.csproj -c Release
 ```
 
-编辑器与截图回归检查（使用临时数据目录和模拟输入法事件，不改动个人便签）：
+编辑器、截图与剪贴板回归检查（使用临时数据目录和模拟输入法事件，不改动个人便签）：
 
 ```powershell
 dotnet run --project tests/EditorTests/EditorTests.csproj -c Release
@@ -155,6 +160,8 @@ dotnet publish DeskNote.csproj -c Release -r win-x64 -p:SelfContained=false -p:P
 | --- | --- |
 | `Program.cs` | 程序入口、单实例与启动参数 |
 | `NoteForm.cs` | 编辑、自动保存、主题与窗口行为 |
+| `ClipboardHistory.cs` | 剪贴板历史模型、本地持久化与每日 23:00 清理边界 |
+| `ClipboardHistoryView.cs` | 剪贴板 tab 的搜索、记录列表与复制 / 删除界面 |
 | `HotkeyDialog.cs` | 更换全局快捷键的对话框与按键校验 |
 | `SettingsDialog.cs` | 统一设置面板：快捷键、截屏行为与保存位置 |
 | `ScreenCaptureOverlay.cs` | 多显示器截图蒙层、区域选择与截图工具栏 |
@@ -179,6 +186,7 @@ dotnet publish DeskNote.csproj -c Release -r win-x64 -p:SelfContained=false -p:P
 - Windows 桌面版支持 Windows 10 / 11 x64；Android 客户端支持 Android 8.0 及以上，详见 [Android 说明](android/README.md)。手机不提供桌面全局快捷键、系统托盘或常驻后台同步，目前没有 iOS 或网页版本。
 - 云同步仅支持 WebDAV Basic 认证和 `note.txt` 加附件目录，不提供多设备实时协作或历史版本。
 - 截图标注目前支持方框和直线，暂不提供自由涂鸦、滚动长截图、OCR 或历史记录；贴图是临时浮窗，退出 DeskNote 后会关闭。
+- 剪贴板历史仅在 DeskNote 运行期间实时捕获；若 23:00 未运行，过期记录会在下次启动时补清。当前不提供暂停捕获、收藏或加密，历史文本和文件路径以本机明文保存。
 - 默认快捷键 `Alt+F3` 若被其他软件占用，可点击右下角「设置」换一个组合。
 - 文档提供中英文版本，应用自身的按钮与提示目前为中文。
 

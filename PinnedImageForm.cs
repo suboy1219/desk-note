@@ -9,7 +9,11 @@ internal sealed class PinnedImageForm : Form
     private const int ResizeTolerance = 6;
     private const int HandleSize = 7;
     private const int WsExToolWindow = 0x00000080;
+    private const int WsExTopMost = 0x00000008;
     private const int CsDropShadow = 0x00020000;
+    private const int TopMostBurstIntervalMs = 100;
+    private const int TopMostIdleIntervalMs = 1000;
+    private const int TopMostBurstTickCount = 6;
 
     private static readonly Color AccentColor = Color.FromArgb(238, 174, 76);
 
@@ -17,11 +21,14 @@ internal sealed class PinnedImageForm : Form
     private readonly bool _dark;
     private readonly ContextMenuStrip _menu;
     private readonly ToolTip _toolTip = new();
+    private readonly System.Windows.Forms.Timer _topMostTimer = new();
 
     private Rectangle _dragStartBounds;
     private Point _dragStart;
     private DragKind _dragKind;
     private bool _active;
+    private bool _topMostGuardSuspended;
+    private int _topMostBurstTicksRemaining;
 
     public PinnedImageForm(Bitmap image, bool dark, Rectangle? initialBounds = null)
     {
@@ -50,7 +57,8 @@ internal sealed class PinnedImageForm : Form
 
         _menu = CreateContextMenu();
         ContextMenuStrip = _menu;
-        _toolTip.SetToolTip(this, "拖动移动 · 拖动边缘缩放 · 右键更多");
+        _toolTip.SetToolTip(this, "始终置顶 · 拖动移动 · 拖动边缘缩放 · 右键更多");
+        _topMostTimer.Tick += (_, _) => OnTopMostTimerTick();
     }
 
     protected override CreateParams CreateParams
@@ -58,13 +66,26 @@ internal sealed class PinnedImageForm : Form
         get
         {
             var parameters = base.CreateParams;
-            parameters.ExStyle |= WsExToolWindow;
+            parameters.ExStyle |= WsExToolWindow | WsExTopMost;
             parameters.ClassStyle |= CsDropShadow;
             return parameters;
         }
     }
 
     protected override bool ShowWithoutActivation => true;
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        EnsureTopMost();
+        StartTopMostGuard();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _topMostTimer.Stop();
+        base.OnFormClosed(e);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -180,12 +201,101 @@ internal sealed class PinnedImageForm : Form
     {
         if (disposing)
         {
+            _topMostTimer.Dispose();
             _menu.Dispose();
             _toolTip.Dispose();
             _image.Dispose();
         }
 
         base.Dispose(disposing);
+    }
+
+    private void EnsureTopMost()
+    {
+        if (_topMostGuardSuspended || IsDisposed || !IsHandleCreated || !Visible)
+        {
+            return;
+        }
+
+        if (!TopMost)
+        {
+            TopMost = true;
+        }
+
+        NativeMethods.SetWindowPos(
+            Handle,
+            NativeMethods.HwndTopMost,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SwpNoMove
+            | NativeMethods.SwpNoSize
+            | NativeMethods.SwpNoActivate);
+    }
+
+    private void StartTopMostGuard()
+    {
+        _topMostBurstTicksRemaining = TopMostBurstTickCount;
+        _topMostTimer.Interval = TopMostBurstIntervalMs;
+        _topMostTimer.Start();
+    }
+
+    private void OnTopMostTimerTick()
+    {
+        EnsureTopMost();
+        if (_topMostBurstTicksRemaining <= 0)
+        {
+            return;
+        }
+
+        _topMostBurstTicksRemaining--;
+        if (_topMostBurstTicksRemaining == 0)
+        {
+            _topMostTimer.Interval = TopMostIdleIntervalMs;
+        }
+    }
+
+    internal void SuspendTopMostGuard()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        _topMostGuardSuspended = true;
+        _topMostTimer.Stop();
+    }
+
+    internal void ResumeTopMostGuard()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        _topMostGuardSuspended = false;
+        StartTopMostGuard();
+        EnsureTopMost();
+    }
+
+    private void RunWithTopMostGuardSuspended(Action action)
+    {
+        if (_topMostGuardSuspended)
+        {
+            action();
+            return;
+        }
+
+        SuspendTopMostGuard();
+        try
+        {
+            action();
+        }
+        finally
+        {
+            ResumeTopMostGuard();
+        }
     }
 
     private void UpdateDrag()
@@ -354,6 +464,8 @@ internal sealed class PinnedImageForm : Form
         }
 
         menu.Opening += (_, _) => fit.Enabled = FitScale() < 0.999;
+        menu.Opening += (_, _) => SuspendTopMostGuard();
+        menu.Closed += (_, _) => ResumeTopMostGuard();
         return menu;
     }
 
@@ -370,7 +482,9 @@ internal sealed class PinnedImageForm : Form
 
     private void SaveImage()
     {
-        var path = SnipService.PickPngPath(this, "保存贴图", "贴图");
+        string? path = null;
+        RunWithTopMostGuardSuspended(
+            () => path = SnipService.PickPngPath(this, "保存贴图", "贴图"));
         if (string.IsNullOrEmpty(path))
         {
             return;
@@ -419,12 +533,13 @@ internal sealed class PinnedImageForm : Form
 
     private void ShowMessage(string text, string caption, MessageBoxIcon icon)
     {
-        MessageBox.Show(
-            this,
-            text,
-            caption,
-            MessageBoxButtons.OK,
-            icon);
+        RunWithTopMostGuardSuspended(
+            () => MessageBox.Show(
+                this,
+                text,
+                caption,
+                MessageBoxButtons.OK,
+                icon));
     }
 
     private static Rectangle CalculateClipboardBounds(Bitmap image)

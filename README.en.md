@@ -17,6 +17,7 @@ A quiet Windows desktop notepad. Press `Alt+F3` (customizable), capture a though
 - **Always within reach**: a global shortcut shows or hides the note, brought to the front and focused. The default is `Alt+F3`; change it in **设置** at the bottom right.
 - **Stay focused**: switching to another app removes the always-on-top state and moves the note behind other windows. No taskbar button during normal use.
 - **System tray**: click the tray icon to show the note, or right-click to show, hide, or exit the app.
+- **Clipboard history**: switch between the **便签 / 剪贴板** tabs at the top of the window. While DeskNote is running, it records text, images, and file lists copied from any app. Search the history, click **复制** or double-click an entry to copy it back, or right-click to delete one item. **清空** clears everything immediately, and the history also clears automatically every day at 23:00; if DeskNote was not running at that time, stale records are removed on the next launch.
 - **Screenshots and pinned images**: press `F1` or click **截图** at the bottom right to select a screen region, annotate it with rectangles and lines, then copy it, save it as PNG, pin it as an always-on-top image, or add it directly to the note as an attachment. Press `F3` to pin an image from the clipboard near the pointer. Pins can be moved, resized, copied, saved, or closed. **设置** lets you change the capture / pin shortcuts, the default save folder, and whether the note hides during capture; right-click **截图** or use the tray menu for quick shortcut changes.
 - **Automatic saving**: saves about 0.6 seconds after typing stops, and on focus loss or exit.
 - **Image and file attachments**: click **附件** at the bottom right to choose an image or any file, or press `Ctrl+V` to add a screenshot / image from the clipboard. Each attachment shows a paperclip icon and its filename and opens in the system default app. Right-click the icon to rename it, replace the file, or delete it. Attachments upload and download with WebDAV automatically, up to 100 MB per file.
@@ -33,8 +34,8 @@ Choose a **Windows x64** ZIP from [Releases](https://github.com/suboy1219/desk-n
 
 | File | Best for | Requirements |
 | --- | --- | --- |
-| `DeskNote-v1.5.1-win-x64-standalone.zip` | Recommended for most users | Includes the .NET runtime |
-| `DeskNote-v1.5.1-win-x64-framework-dependent.zip` | Users who already have .NET | .NET 10 Desktop Runtime x64 |
+| `DeskNote-v1.6.0-win-x64-standalone.zip` | Recommended for most users | Includes the .NET runtime |
+| `DeskNote-v1.6.0-win-x64-framework-dependent.zip` | Users who already have .NET | .NET 10 Desktop Runtime x64 |
 | `SHA256SUMS.txt` | Verifying downloads | Compare SHA-256 file hashes |
 
 Supports Windows 10 / 11 x64; no installer is needed. The standalone build extracts its bundled native libraries to a temporary directory on first launch. The smaller build requires [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -101,9 +102,13 @@ The app starts hidden at sign-in; press your current shortcut (default `Alt+F3`)
 | --- | --- |
 | Note contents (UTF-8 plain text) | `%APPDATA%\DeskNote\note.txt` |
 | Attachment files | `%APPDATA%\DeskNote\attachments\` |
+| Clipboard history index (UTF-8 JSON) | `%APPDATA%\DeskNote\clipboard-history.json` |
+| Clipboard images | `%APPDATA%\DeskNote\clipboard-images\` |
 | Theme, shortcut, screenshot, and WebDAV settings | `%APPDATA%\DeskNote\settings.json` |
 
 Exit the app before copying or restoring both `note.txt` and the `attachments` folder for a complete backup. Copying only `note.txt` keeps attachment icons but not the attachment files. To update, replace the program files; your note is stored separately. Delete `settings.json` to restore the default light theme, the `Alt+F3`, `F1`, and `F3` shortcuts, and to clear WebDAV settings. The WebDAV password is never stored in plaintext in that file.
+
+Clipboard history is separate from the note and is never uploaded through WebDAV. History text and file paths are stored locally in plain text in `clipboard-history.json`, and images are stored as PNG files; all of these records and images are deleted automatically every day at 23:00.
 
 ## Build from source
 
@@ -119,6 +124,12 @@ Run sync regression checks against a local mock WebDAV server:
 
 ```powershell
 dotnet run --project tests/SyncTests/SyncTests.csproj -c Release
+```
+
+Run editor, screenshot, and clipboard regression checks with temporary data and simulated IME events:
+
+```powershell
+dotnet run --project tests/EditorTests/EditorTests.csproj -c Release
 ```
 
 Standalone build, including the runtime:
@@ -141,6 +152,8 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 | --- | --- |
 | `Program.cs` | Entry point, single-instance handling, and launch arguments |
 | `NoteForm.cs` | Editing, automatic saving, themes, and window behavior |
+| `ClipboardHistory.cs` | Clipboard history model, local persistence, and the daily 23:00 cutoff |
+| `ClipboardHistoryView.cs` | Clipboard tab search, entry list, and copy / delete UI |
 | `HotkeyDialog.cs` | Shortcut-change dialog and key validation |
 | `SettingsDialog.cs` | Unified settings for shortcuts, capture behavior, and save location |
 | `ScreenCaptureOverlay.cs` | Multi-monitor capture overlay, region selection, and toolbar |
@@ -165,6 +178,7 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 - The desktop app supports Windows 10 / 11 x64. The native Android client in [`android/`](android/README.md) supports Android 8.0+, autosave, attachments and compatible WebDAV sync. Build a signed APK with `pwsh -File android/build-apk.ps1`; output is in `dist/android/`. Android does not provide the Windows global hotkey, tray or persistent background sync. There is no iOS or web client.
 - WebDAV sync supports Basic authentication and `note.txt` plus an attachment directory; it does not provide real-time multi-device collaboration or history.
 - Screenshot annotation supports rectangles and lines only; freehand drawing, scrolling capture, OCR, and history are not yet available. Pins are temporary floating windows and close when DeskNote exits.
+- Clipboard history is captured live only while DeskNote is running. If the app is not running at 23:00, stale records are cleared on the next launch. There is currently no pause, pin, or encryption option, and history text and file paths are stored locally in plain text.
 - If another app uses the default `Alt+F3`, click **设置** at the bottom right to choose another combination.
 - Documentation is available in Chinese and English; the app's buttons and messages are currently in Chinese.
 
