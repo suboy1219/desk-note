@@ -10,6 +10,8 @@ internal enum SnipAction
     Note,
     Pin,
     Save,
+    Rectangle,
+    Line,
 }
 
 internal sealed class SnipResult
@@ -47,12 +49,14 @@ internal sealed class ScreenCaptureOverlay : Form
     private const int MinimumSelectionSize = 6;
     private const int SelectionHandleSize = 7;
     private const int ResizeTolerance = 7;
+    private const int OutsideClickDragThreshold = 4;
     private const int ToolbarHeight = 36;
     private const int WsExToolWindow = 0x00000080;
 
     private static readonly Color AccentColor = Color.FromArgb(238, 174, 76);
     private static readonly Color ToolbarColor = Color.FromArgb(242, 27, 27, 31);
     private static readonly Color ToolbarHoverColor = Color.FromArgb(70, 255, 255, 255);
+    private static readonly Color AnnotationColor = Color.FromArgb(235, 64, 52);
 
     private readonly Bitmap _screen;
     private readonly Rectangle _screenBounds;
@@ -61,6 +65,7 @@ internal sealed class ScreenCaptureOverlay : Form
     private readonly Font _labelFont = new("Microsoft YaHei UI", 9f);
     private readonly Font _toolbarFont = new("Microsoft YaHei UI", 9f);
     private readonly List<(Rectangle Bounds, SnipAction Action, string Text)> _toolbarButtons = [];
+    private readonly List<AnnotationShape> _annotations = [];
 
     private Rectangle _selection;
     private Rectangle _dragStartBounds;
@@ -68,6 +73,12 @@ internal sealed class ScreenCaptureOverlay : Form
     private Point _dragStart;
     private DragKind _dragKind;
     private bool _hasSelection;
+    private bool _isDrawingAnnotation;
+    private AnnotationKind _activeTool;
+    private Point _annotationStart;
+    private Point _annotationCurrent;
+    private bool _pendingOutsideClick;
+    private Point _outsideClickStart;
     private int _pressedButton = -1;
     private int _hoverButton = -1;
     private SnipResult? _result;
@@ -136,6 +147,7 @@ internal sealed class ScreenCaptureOverlay : Form
             using var dimRegion = new Region(ClientRectangle);
             dimRegion.Exclude(_selection);
             graphics.FillRegion(dimBrush, dimRegion);
+            DrawAnnotations(graphics);
             DrawSelection(graphics);
         }
         else
@@ -175,6 +187,8 @@ internal sealed class ScreenCaptureOverlay : Form
             return;
         }
 
+        _pendingOutsideClick = false;
+
         if (_hasSelection
             && !IsDragging
             && _toolbarBounds.Contains(e.Location))
@@ -187,6 +201,22 @@ internal sealed class ScreenCaptureOverlay : Form
         if (e.Clicks >= 2 && !_hasSelection)
         {
             SelectScreenAt(e.Location);
+            return;
+        }
+
+        if (_hasSelection && _activeTool != AnnotationKind.None)
+        {
+            if (!IsDragging && _selection.Contains(e.Location))
+            {
+                _isDrawingAnnotation = true;
+                _annotationStart = ClampToSelection(e.Location);
+                _annotationCurrent = _annotationStart;
+                Cursor = Cursors.Cross;
+                Invalidate(_selection);
+                return;
+            }
+
+            BeginPendingOutsideClick(e.Location);
             return;
         }
 
@@ -204,11 +234,18 @@ internal sealed class ScreenCaptureOverlay : Form
             _dragKind = DragKind.Move;
             Cursor = Cursors.SizeAll;
         }
+        else if (_hasSelection)
+        {
+            BeginPendingOutsideClick(e.Location);
+            return;
+        }
         else
         {
             _dragKind = DragKind.Create;
             _hasSelection = true;
             _selection = new Rectangle(e.Location, Size.Empty);
+            _annotations.Clear();
+            _activeTool = AnnotationKind.None;
             _toolbarButtons.Clear();
             Cursor = Cursors.Cross;
         }
@@ -219,6 +256,23 @@ internal sealed class ScreenCaptureOverlay : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+
+        if (_pendingOutsideClick)
+        {
+            if (HasMovedOutsideClickThreshold(e.Location))
+            {
+                BeginSelectionFromPendingClick(e.Location);
+            }
+
+            return;
+        }
+
+        if (_isDrawingAnnotation)
+        {
+            _annotationCurrent = ClampToSelection(e.Location);
+            Invalidate(_selection);
+            return;
+        }
 
         if (IsDragging)
         {
@@ -243,6 +297,35 @@ internal sealed class ScreenCaptureOverlay : Form
 
         if (e.Button != MouseButtons.Left)
         {
+            return;
+        }
+
+        if (_pendingOutsideClick)
+        {
+            var moved = HasMovedOutsideClickThreshold(e.Location);
+            _pendingOutsideClick = false;
+            if (moved)
+            {
+                BeginSelectionFromPendingClick(e.Location);
+            }
+            else
+            {
+                ExecuteAction(SnipAction.Copy);
+                return;
+            }
+        }
+
+        if (_isDrawingAnnotation)
+        {
+            _isDrawingAnnotation = false;
+            var start = ToSelectionPoint(_annotationStart);
+            var end = ToSelectionPoint(_annotationCurrent);
+            if (start != end)
+            {
+                _annotations.Add(new AnnotationShape(_activeTool, start, end));
+            }
+
+            Invalidate(_selection);
             return;
         }
 
@@ -302,7 +385,29 @@ internal sealed class ScreenCaptureOverlay : Form
     {
         if (keyData == Keys.Escape)
         {
-            Cancel();
+            if (_isDrawingAnnotation || _activeTool != AnnotationKind.None)
+            {
+                _isDrawingAnnotation = false;
+                _activeTool = AnnotationKind.None;
+                Cursor = Cursors.Cross;
+                Invalidate();
+            }
+            else
+            {
+                Cancel();
+            }
+
+            return true;
+        }
+
+        if (keyData == (Keys.Control | Keys.Z))
+        {
+            if (_annotations.Count > 0)
+            {
+                _annotations.RemoveAt(_annotations.Count - 1);
+                Invalidate(_selection);
+            }
+
             return true;
         }
 
@@ -415,6 +520,18 @@ internal sealed class ScreenCaptureOverlay : Form
             return;
         }
 
+        if (action is SnipAction.Rectangle or SnipAction.Line)
+        {
+            var tool = action == SnipAction.Line
+                ? AnnotationKind.Line
+                : AnnotationKind.Rectangle;
+            _activeTool = _activeTool == tool ? AnnotationKind.None : tool;
+            _isDrawingAnnotation = false;
+            Cursor = Cursors.Cross;
+            Invalidate();
+            return;
+        }
+
         if (action == SnipAction.Save)
         {
             SaveSelection();
@@ -423,7 +540,7 @@ internal sealed class ScreenCaptureOverlay : Form
 
         try
         {
-            var image = SnipService.Crop(_screen, _selection);
+            var image = CreateResultImage();
             _result = new SnipResult(action, GetScreenSelectionBounds(), image);
             Close();
         }
@@ -443,7 +560,7 @@ internal sealed class ScreenCaptureOverlay : Form
 
         try
         {
-            using var image = SnipService.Crop(_screen, _selection);
+            using var image = CreateResultImage();
             if (!SnipService.TrySavePng(image, path, out var error))
             {
                 ShowError("保存截图失败：" + error);
@@ -501,6 +618,8 @@ internal sealed class ScreenCaptureOverlay : Form
 
         var definitions = new[]
         {
+            (Action: SnipAction.Rectangle, Text: "方框"),
+            (Action: SnipAction.Line, Text: "直线"),
             (Action: SnipAction.Note, Text: "加入便签"),
             (Action: SnipAction.Pin, Text: "贴图"),
             (Action: SnipAction.Copy, Text: "复制"),
@@ -585,14 +704,22 @@ internal sealed class ScreenCaptureOverlay : Form
         for (var index = 0; index < _toolbarButtons.Count; index++)
         {
             var button = _toolbarButtons[index];
-            if (index == _hoverButton || index == _pressedButton)
+            var isActiveTool = IsActiveToolButton(button.Action);
+            if (isActiveTool)
+            {
+                using var activePath = CreateRoundedPath(button.Bounds, 5);
+                using var activeBrush = new SolidBrush(Color.FromArgb(58, AccentColor));
+                graphics.FillPath(activeBrush, activePath);
+            }
+            else if (index == _hoverButton || index == _pressedButton)
             {
                 using var hoverPath = CreateRoundedPath(button.Bounds, 5);
                 using var hoverBrush = new SolidBrush(ToolbarHoverColor);
                 graphics.FillPath(hoverBrush, hoverPath);
             }
 
-            var color = button.Action is SnipAction.Note or SnipAction.Pin
+            var color = isActiveTool
+                || button.Action is SnipAction.Note or SnipAction.Pin
                 ? AccentColor
                 : Color.White;
             TextRenderer.DrawText(
@@ -610,7 +737,9 @@ internal sealed class ScreenCaptureOverlay : Form
     private void DrawInstruction(Graphics graphics)
     {
         var text = _hasSelection
-            ? "拖动边缘调整 · Ctrl+Enter 加入便签 · Enter 贴图 · Ctrl+C 复制 · Esc 取消"
+            ? _activeTool == AnnotationKind.None
+                ? "拖动边缘调整 · 点选区外复制并关闭 · 方框/直线标注 · Enter 贴图 · Esc 取消"
+                : "选区内拖动绘制 · Ctrl+Z 撤销 · 点选区外复制并关闭 · Esc 退出标注"
             : "拖动选择区域 · 双击整屏 · Enter 贴图 · Esc 取消";
         var textSize = TextRenderer.MeasureText(
             text,
@@ -689,6 +818,11 @@ internal sealed class ScreenCaptureOverlay : Form
         if (_toolbarBounds.Contains(location))
         {
             return HitTestToolbar(location) >= 0 ? Cursors.Hand : Cursors.Default;
+        }
+
+        if (_activeTool != AnnotationKind.None)
+        {
+            return _selection.Contains(location) ? Cursors.Cross : Cursors.Default;
         }
 
         var edge = HitTestSelectionEdge(location);
@@ -850,6 +984,140 @@ internal sealed class ScreenCaptureOverlay : Form
             Math.Max(rectangle.Left, rectangle.Right),
             Math.Max(rectangle.Top, rectangle.Bottom));
 
+    private Point ClampToSelection(Point point) =>
+        new(
+            Math.Clamp(point.X, _selection.Left, Math.Max(_selection.Left, _selection.Right - 1)),
+            Math.Clamp(point.Y, _selection.Top, Math.Max(_selection.Top, _selection.Bottom - 1)));
+
+    private bool HasMovedOutsideClickThreshold(Point point) =>
+        Math.Abs(point.X - _outsideClickStart.X) >= OutsideClickDragThreshold
+        || Math.Abs(point.Y - _outsideClickStart.Y) >= OutsideClickDragThreshold;
+
+    private void BeginPendingOutsideClick(Point location)
+    {
+        _dragStart = location;
+        _outsideClickStart = location;
+        _dragStartBounds = _selection;
+        _pendingOutsideClick = true;
+        Cursor = Cursors.Cross;
+    }
+
+    private void BeginSelectionFromPendingClick(Point location)
+    {
+        _pendingOutsideClick = false;
+        _dragKind = DragKind.Create;
+        _hasSelection = true;
+        _selection = ClampToClient(Normalize(Rectangle.FromLTRB(
+            _dragStart.X,
+            _dragStart.Y,
+            location.X,
+            location.Y)));
+        _annotations.Clear();
+        _activeTool = AnnotationKind.None;
+        _toolbarButtons.Clear();
+        Cursor = Cursors.Cross;
+        Invalidate();
+    }
+
+    private Point ToSelectionPoint(Point clientPoint) =>
+        new(clientPoint.X - _selection.X, clientPoint.Y - _selection.Y);
+
+    private bool IsActiveToolButton(SnipAction action) =>
+        (_activeTool == AnnotationKind.Rectangle && action == SnipAction.Rectangle)
+        || (_activeTool == AnnotationKind.Line && action == SnipAction.Line);
+
+    private void DrawAnnotations(Graphics graphics)
+    {
+        if (_annotations.Count == 0 && !_isDrawingAnnotation)
+        {
+            return;
+        }
+
+        var state = graphics.Save();
+        graphics.SetClip(_selection);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.PixelOffsetMode = PixelOffsetMode.Half;
+
+        foreach (var annotation in _annotations)
+        {
+            DrawAnnotation(
+                graphics,
+                annotation.Kind,
+                annotation.Start,
+                annotation.End,
+                _selection.Location);
+        }
+
+        if (_isDrawingAnnotation)
+        {
+            DrawAnnotation(
+                graphics,
+                _activeTool,
+                ToSelectionPoint(_annotationStart),
+                ToSelectionPoint(_annotationCurrent),
+                _selection.Location);
+        }
+
+        graphics.Restore(state);
+    }
+
+    private static void DrawAnnotation(
+        Graphics graphics,
+        AnnotationKind kind,
+        Point start,
+        Point end,
+        Point offset)
+    {
+        using var pen = new Pen(AnnotationColor, 2f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round,
+        };
+        var from = new Point(start.X + offset.X, start.Y + offset.Y);
+        var to = new Point(end.X + offset.X, end.Y + offset.Y);
+        if (kind == AnnotationKind.Line)
+        {
+            graphics.DrawLine(pen, from, to);
+            return;
+        }
+
+        var rectangle = Normalize(Rectangle.FromLTRB(from.X, from.Y, to.X, to.Y));
+        graphics.DrawRectangle(pen, rectangle.X, rectangle.Y, rectangle.Width, rectangle.Height);
+    }
+
+    private Bitmap CreateResultImage()
+    {
+        var image = SnipService.Crop(_screen, _selection);
+        if (_annotations.Count == 0)
+        {
+            return image;
+        }
+
+        try
+        {
+            using var graphics = Graphics.FromImage(image);
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            foreach (var annotation in _annotations)
+            {
+                DrawAnnotation(
+                    graphics,
+                    annotation.Kind,
+                    annotation.Start,
+                    annotation.End,
+                    Point.Empty);
+            }
+
+            return image;
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
+        }
+    }
+
     private static Rectangle[] GetHandleBounds(Rectangle selection)
     {
         var half = SelectionHandleSize / 2;
@@ -914,4 +1182,16 @@ internal sealed class ScreenCaptureOverlay : Form
         SouthEast,
         SouthWest,
     }
+
+    private enum AnnotationKind
+    {
+        None,
+        Rectangle,
+        Line,
+    }
+
+    private readonly record struct AnnotationShape(
+        AnnotationKind Kind,
+        Point Start,
+        Point End);
 }

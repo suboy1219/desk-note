@@ -141,6 +141,7 @@ internal static class Program
             }
 
             RunSnipChecks();
+            RunScreenshotAnnotationChecks();
             RunSettingsChecks();
             RunImageImportChecks();
         }
@@ -206,6 +207,195 @@ internal static class Program
             "screenshot crop preserves the requested size");
         Check(cropped.GetPixel(1, 1).ToArgb() == Color.Red.ToArgb(),
             "screenshot crop reads pixels from the selection");
+    }
+
+    private static void RunScreenshotAnnotationChecks()
+    {
+        var assembly = Assembly.Load("DeskNote");
+        var overlayType = assembly.GetType("DeskNote.ScreenCaptureOverlay")!;
+        var actionType = assembly.GetType("DeskNote.SnipAction")!;
+        var mouseDown = overlayType.GetMethod("OnMouseDown", Private)!;
+        var mouseMove = overlayType.GetMethod("OnMouseMove", Private)!;
+        var mouseUp = overlayType.GetMethod("OnMouseUp", Private)!;
+        var executeAction = overlayType.GetMethod("ExecuteAction", Private)!;
+        var createResultImage = overlayType.GetMethod("CreateResultImage", Private)!;
+        const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        using (var source = new Bitmap(240, 180))
+        using (var graphics = Graphics.FromImage(source))
+        {
+            graphics.Clear(Color.CornflowerBlue);
+
+            using var overlay = (Form)Activator.CreateInstance(
+                overlayType,
+                new object?[] { source, new Rectangle(0, 0, 240, 180), null })!;
+            overlayType.GetField("_hasSelection", Instance)!.SetValue(overlay, true);
+            overlayType.GetField("_selection", Instance)!
+                .SetValue(overlay, new Rectangle(20, 20, 160, 100));
+            executeAction.Invoke(overlay, new[] { Enum.Parse(actionType, "Rectangle") });
+
+            Drag(
+                overlay,
+                mouseDown,
+                mouseMove,
+                mouseUp,
+                new System.Drawing.Point(40, 40),
+                new System.Drawing.Point(120, 80));
+            using var result = (Bitmap)createResultImage.Invoke(overlay, null)!;
+            Check(result.Width == 160 && result.Height == 100,
+                "annotated screenshot keeps the selected size");
+            Check(HasAnnotationColor(result, new System.Drawing.Point(20, 40)),
+                "rectangle annotation is rendered into the result image");
+        }
+
+        using (var source = new Bitmap(240, 180))
+        using (var graphics = Graphics.FromImage(source))
+        {
+            graphics.Clear(Color.CornflowerBlue);
+
+            using var overlay = (Form)Activator.CreateInstance(
+                overlayType,
+                new object?[] { source, new Rectangle(0, 0, 240, 180), null })!;
+            overlayType.GetField("_hasSelection", Instance)!.SetValue(overlay, true);
+            overlayType.GetField("_selection", Instance)!
+                .SetValue(overlay, new Rectangle(20, 20, 160, 100));
+            executeAction.Invoke(overlay, new[] { Enum.Parse(actionType, "Line") });
+
+            Drag(
+                overlay,
+                mouseDown,
+                mouseMove,
+                mouseUp,
+                new System.Drawing.Point(40, 40),
+                new System.Drawing.Point(130, 90));
+            using var result = (Bitmap)createResultImage.Invoke(overlay, null)!;
+            Check(HasAnnotationColor(result, new System.Drawing.Point(65, 45)),
+                "line annotation is rendered into the result image");
+        }
+
+        using (var source = new Bitmap(240, 180))
+        using (var graphics = Graphics.FromImage(source))
+        {
+            graphics.Clear(Color.CornflowerBlue);
+            source.SetPixel(30, 30, Color.Red);
+
+            using var overlay = (Form)Activator.CreateInstance(
+                overlayType,
+                new object?[] { source, new Rectangle(0, 0, 240, 180), null })!;
+            overlayType.GetField("_hasSelection", Instance)!.SetValue(overlay, true);
+            overlayType.GetField("_selection", Instance)!
+                .SetValue(overlay, new Rectangle(20, 20, 160, 100));
+
+            var outside = new System.Drawing.Point(5, 5);
+            mouseDown.Invoke(
+                overlay,
+                new object[]
+                {
+                    new System.Windows.Forms.MouseEventArgs(
+                        System.Windows.Forms.MouseButtons.Left, 1, outside.X, outside.Y, 0),
+                });
+            mouseUp.Invoke(
+                overlay,
+                new object[]
+                {
+                    new System.Windows.Forms.MouseEventArgs(
+                        System.Windows.Forms.MouseButtons.Left, 1, outside.X, outside.Y, 0),
+                });
+
+            var result = overlayType.GetField("_result", Instance)!.GetValue(overlay);
+            Check(result is not null && result.GetType().GetProperty("Action")!.GetValue(result)!.ToString() == "Copy",
+                "clicking outside the selection copies and closes the screenshot");
+            using var copied = (Bitmap)result!.GetType().GetMethod("TakeImage")!.Invoke(result, null)!;
+            Check(copied.Width == 160 && copied.Height == 100,
+                "outside-click copy keeps the selected size");
+            Check(copied.GetPixel(10, 10).ToArgb() == Color.Red.ToArgb(),
+                "outside-click copy keeps the selected pixels");
+        }
+
+        using (var source = new Bitmap(240, 180))
+        using (var graphics = Graphics.FromImage(source))
+        {
+            graphics.Clear(Color.CornflowerBlue);
+
+            using var overlay = (Form)Activator.CreateInstance(
+                overlayType,
+                new object?[] { source, new Rectangle(0, 0, 240, 180), null })!;
+            overlayType.GetField("_hasSelection", Instance)!.SetValue(overlay, true);
+            overlayType.GetField("_selection", Instance)!
+                .SetValue(overlay, new Rectangle(20, 20, 160, 100));
+
+            Drag(
+                overlay,
+                mouseDown,
+                mouseMove,
+                mouseUp,
+                new System.Drawing.Point(5, 5),
+                new System.Drawing.Point(100, 100));
+            var result = overlayType.GetField("_result", Instance)!.GetValue(overlay);
+            var selection = (Rectangle)overlayType.GetField("_selection", Instance)!.GetValue(overlay)!;
+            Check(result is null && selection == new Rectangle(5, 5, 95, 95),
+                "dragging outside the selection starts a new selection instead of copying");
+        }
+    }
+
+    private static void Drag(
+        Form overlay,
+        MethodInfo mouseDown,
+        MethodInfo mouseMove,
+        MethodInfo mouseUp,
+        System.Drawing.Point from,
+        System.Drawing.Point to)
+    {
+        mouseDown.Invoke(
+            overlay,
+            new object[]
+            {
+                new System.Windows.Forms.MouseEventArgs(
+                    System.Windows.Forms.MouseButtons.Left,
+                    1,
+                    from.X,
+                    from.Y,
+                    0),
+            });
+        mouseMove.Invoke(
+            overlay,
+            new object[]
+            {
+                new System.Windows.Forms.MouseEventArgs(
+                    System.Windows.Forms.MouseButtons.Left,
+                    0,
+                    to.X,
+                    to.Y,
+                    0),
+            });
+        mouseUp.Invoke(
+            overlay,
+            new object[]
+            {
+                new System.Windows.Forms.MouseEventArgs(
+                    System.Windows.Forms.MouseButtons.Left,
+                    1,
+                    to.X,
+                    to.Y,
+                    0),
+            });
+    }
+
+    private static bool HasAnnotationColor(Bitmap image, System.Drawing.Point center)
+    {
+        for (var y = Math.Max(0, center.Y - 2); y <= Math.Min(image.Height - 1, center.Y + 2); y++)
+        {
+            for (var x = Math.Max(0, center.X - 2); x <= Math.Min(image.Width - 1, center.X + 2); x++)
+            {
+                var color = image.GetPixel(x, y);
+                if (color.R > 180 && color.G < 120 && color.B < 120)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static void RunSettingsChecks()

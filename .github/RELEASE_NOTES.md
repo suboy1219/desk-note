@@ -1,22 +1,16 @@
-## DeskNote v1.5.0
+## DeskNote v1.5.1
 
-### 截图与贴图
+### 截图标注
 
-- 新增区域截图：按 `F1` 或点击右下角「截图」，在任意屏幕区域框选后可复制、保存为 PNG、贴成置顶浮窗，或直接作为附件加入便签。
-- 截图支持多显示器与跨屏选区，可拖动边缘调整范围；框选后按 `Ctrl+C` 复制、`Ctrl+S` 保存、`Ctrl+Enter` 加入便签、`Enter` 贴图。
-- 新增剪贴板贴图：按 `F3` 将图片贴到鼠标附近。贴图窗口支持拖动、缩放、复制、另存和关闭，并在 DeskNote 退出时自动关闭。
-- 在便签中按 `Ctrl+V` 可直接把剪贴板图片作为附件插入，保留截图名称并随 WebDAV 同步。
+- 截图工具栏新增「方框」「直线」，可在选区内直接标注。
+- 按 `Ctrl+Z` 撤销上一条标注；再次点击当前工具或按 `Esc` 退出标注模式。
+- 标注会一并写入复制、保存、贴图和加入便签的截图结果。
 
-### 设置与操作
+### 更快复制
 
-- 新增统一「设置」面板，可配置全局呼出、区域截图、剪贴板贴图快捷键，截图保存目录，以及截图期间是否暂时隐藏便签。
-- 截图和贴图快捷键支持 `F1`–`F24` 单键或包含 `Ctrl` / `Alt` 的组合键；右键「截图」按钮或使用托盘菜单可快速调整。
-- 截图结束后恢复此前窗口与前台状态；查找高亮等编辑状态在窗口失焦后仍可正常显示。
-
-### 编辑与稳定性
-
-- 修复删除附件后撤销可能引发的序列化崩溃。
-- 输入时不再频繁重建段落样式或改变文档宽度，减少长行编辑中的横向跳动，并保持滚动位置与光标可见。
+- 框选后单击选区外，会自动复制截图并关闭截屏，不再需要点「复制」。
+- 在选区外拖动仍会开始新的框选，方便重新选择区域。
+- `Esc`、右键和「取消」仍保持取消截图的原有行为。
 
 ### 下载与更新
 
@@ -26,14 +20,14 @@
 
 ### 验证
 
-- 30 项编辑器与截图回归检查。
+- 37 项编辑器与截图回归检查。
 - 10 项桌面同步检查。
 - Windows Release 构建、两种 Windows x64 包打包与 GitHub Release 发布通过。
 
 ### English
 
-DeskNote v1.5.0 adds region capture and pinned images. Press `F1` or click **截图** to select any screen region, then copy it, save it as PNG, pin it on top, or add it to the note as an attachment. Press `F3` to pin a clipboard image near the pointer, and press `Ctrl+V` in the note to insert clipboard images as attachments. Pinned images can be moved, resized, copied, saved, and closed.
+DeskNote v1.5.1 makes screenshot annotation and copying faster. Use the new **方框** (rectangle) and **直线** (line) tools to mark a selection; press `Ctrl+Z` to undo the latest annotation, and annotations are included when you copy, save, pin, or attach the screenshot.
 
-A new **设置** panel configures the show / capture / pin shortcuts, screenshot save directory, and whether the note hides during capture. Screenshot and pin shortcuts accept a single `F1`–`F24` key or a combination containing `Ctrl` or `Alt`. This release also fixes a crash when undoing after attachment deletion and reduces document width and scroll jumps while typing.
+After selecting a region, a single click outside the selection now copies it and closes the overlay, so there is no need to click **复制**. Dragging outside the selection still starts a new selection, and `Esc`, right-click, and **取消** continue to discard the capture.
 
 This release provides Windows x64 packages only; Android and HarmonyOS packages are not included. Windows updates preserve notes and settings.
