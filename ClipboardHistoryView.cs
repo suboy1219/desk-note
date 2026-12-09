@@ -253,7 +253,8 @@ internal sealed class ClipboardHistoryView : UserControl
         if (_empty.Visible)
         {
             _empty.Text = total == 0
-                ? "还没有剪贴板记录\r\n复制文本、图片或文件后会出现在这里。\r\n每天 23:00 自动清空。"
+                ? "还没有剪贴板记录\r\n复制文本、图片或文件后会出现在这里。\r\n最多保留最近 "
+                    + ClipboardHistoryStore.MaxEntries + " 条，每天 23:00 自动清空。"
                 : "没有匹配的记录\r\n换个关键词试试。";
             _empty.BringToFront();
         }
@@ -271,8 +272,9 @@ internal sealed class ClipboardHistoryView : UserControl
                 : Color.FromArgb(128, 128, 124);
             _summary.Text = string.IsNullOrEmpty(query)
                 ? total == 0
-                    ? "还没有记录 · 每天 23:00 自动清空"
-                    : "共 " + total + " 条 · 每天 23:00 自动清空"
+                    ? "还没有记录 · 上限 " + ClipboardHistoryStore.MaxEntries + " 条"
+                    : "共 " + total + " / " + ClipboardHistoryStore.MaxEntries
+                        + " 条 · 每天 23:00 自动清空"
                 : "找到 " + visible.Count + " 条 / 共 " + total + " 条 · 每天 23:00 自动清空";
         }
 

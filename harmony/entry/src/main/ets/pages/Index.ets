@@ -218,7 +218,7 @@ struct Index {
       TextInput({ text: this.username, placeholder: '用户名' }).id('cloud-user').enabled(!this.busy).onChange((v: string) => { this.username = v; })
       TextInput({ text: this.password, placeholder: '应用密码' }).id('cloud-password').type(InputType.Password).enabled(!this.busy).onChange((v: string) => { this.password = v; })
       Row() {
-        Text('启动和保存后自动同步').fontColor(this.ink()).layoutWeight(1)
+        Text('启动、回到前台和保存后自动同步').fontColor(this.ink()).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.automatic }).enabled(!this.busy).onChange((v: boolean) => { this.automatic = v; })
       }.width('100%')
       Text('与电脑、Android 使用相同的 note.txt 地址即可同步。公网使用 HTTPS；局域网 HTTP 不加密传输。').fontColor(this.muted()).fontSize(13).width('100%')

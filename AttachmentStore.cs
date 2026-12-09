@@ -77,6 +77,84 @@ internal sealed class AttachmentStore
         }
     }
 
+    public int CleanupUnreferenced(
+        IReadOnlyCollection<AttachmentRef> referenced,
+        TimeSpan minimumAge)
+    {
+        if (!Directory.Exists(_rootDirectory))
+        {
+            return 0;
+        }
+
+        var referencedPaths = referenced
+            .Select(attachment => Path.GetFullPath(GetLocalPath(attachment)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var cutoff = DateTime.UtcNow - minimumAge;
+        var removed = 0;
+
+        foreach (var directory in Directory.EnumerateDirectories(_rootDirectory))
+        {
+            var id = Path.GetFileName(directory);
+            if (!AttachmentRef.IsValidId(id))
+            {
+                continue;
+            }
+
+            foreach (var path in Directory.EnumerateFiles(directory))
+            {
+                var fileName = Path.GetFileName(path);
+                if (fileName.Length <= 2
+                    || !fileName.StartsWith("a_", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                AttachmentRef candidate;
+                try
+                {
+                    candidate = AttachmentRef.Create(id, 0, fileName[2..]);
+                }
+                catch (ArgumentException)
+                {
+                    continue;
+                }
+
+                if (!string.Equals(candidate.LocalFileName, fileName, StringComparison.Ordinal)
+                    || referencedPaths.Contains(Path.GetFullPath(path)))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(path) > cutoff)
+                    {
+                        continue;
+                    }
+
+                    File.Delete(path);
+                    removed++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            try
+            {
+                if (!Directory.EnumerateFileSystemEntries(directory).Any())
+                {
+                    Directory.Delete(directory);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return removed;
+    }
+
     public async Task<bool> HasValidCopyAsync(
         AttachmentRef attachment,
         bool verifyHash,

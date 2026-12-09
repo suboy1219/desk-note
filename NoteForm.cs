@@ -165,6 +165,7 @@ internal sealed class NoteForm : Form
     private int _compositionVersion;
     private bool _syncInProgress;
     private bool _syncQueued;
+    private bool _foregroundSyncPending;
     private bool _attachmentBusy;
     private bool _captureInProgress;
     private bool _captureHotkeyRegistered;
@@ -780,7 +781,8 @@ internal sealed class NoteForm : Form
             _clipboardView.RefreshHistory();
             if (!noteSaveFailed)
             {
-                SetStatus("剪贴板历史 · 每天 23:00 自动清空");
+                SetStatus("剪贴板历史 · 保留最近 "
+                    + ClipboardHistoryStore.MaxEntries + " 条 · 每天 23:00 自动清空");
             }
         }
         else
@@ -1125,6 +1127,11 @@ internal sealed class NoteForm : Form
         if (!_suppressDeactivate)
         {
             TopMost = true;
+            if (_foregroundSyncPending)
+            {
+                _foregroundSyncPending = false;
+                ScheduleAutoSync();
+            }
         }
     }
 
@@ -1138,6 +1145,7 @@ internal sealed class NoteForm : Form
         }
 
         SaveNote();
+        _foregroundSyncPending = true;
         TopMost = false;
         NativeMethods.SetWindowPos(
             Handle,
@@ -2557,6 +2565,7 @@ internal sealed class NoteForm : Form
 
     private void ShowInFront()
     {
+        var wasVisible = Visible;
         _suppressDeactivate = true;
         try
         {
@@ -2577,6 +2586,12 @@ internal sealed class NoteForm : Form
         finally
         {
             _suppressDeactivate = false;
+        }
+
+        if (!wasVisible || _foregroundSyncPending)
+        {
+            _foregroundSyncPending = false;
+            ScheduleAutoSync();
         }
     }
 

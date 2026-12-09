@@ -2,6 +2,7 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -146,6 +147,8 @@ internal static class Program
             RunPinnedTopMostChecks();
             RunSettingsChecks();
             RunClipboardHistoryChecks();
+            RunClipboardHistoryLimitChecks();
+            RunClipboardHistoryDeduplicationChecks();
             RunImageImportChecks();
         }
         finally
@@ -566,9 +569,9 @@ internal static class Program
                 now)!;
             var current = now.AddMinutes(1);
             addText.Invoke(store, new object?[] { "过期记录", boundary.AddMinutes(-1) });
-            addText.Invoke(store, new object?[] { "同一段内容", current });
-            addText.Invoke(store, new object?[] { "同一段内容", current });
-            Check(Entries(store).Count == 3, "every clipboard copy is kept, including duplicates");
+            addText.Invoke(store, new object?[] { "第一段内容", current });
+            addText.Invoke(store, new object?[] { "第二段内容", current });
+            Check(Entries(store).Count == 3, "different clipboard copies are kept");
 
             var removed = (int)storeType.GetMethod("ClearDue")!.Invoke(store, new object[] { now })!;
             Check(removed == 1 && Entries(store).Count == 2,
@@ -620,6 +623,242 @@ internal static class Program
         finally
         {
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static void RunClipboardHistoryLimitChecks()
+    {
+        const int maxEntries = 100;
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "DeskNote.ClipboardLimitTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var assembly = Assembly.Load("DeskNote");
+            var storeType = assembly.GetType("DeskNote.ClipboardHistoryStore")!;
+            var entriesProperty = storeType.GetProperty("Entries")!;
+            System.Collections.IList Entries(object target) =>
+                (System.Collections.IList)entriesProperty.GetValue(target)!;
+            string? EntryText(object entry) =>
+                (string?)entry.GetType().GetProperty("Text")!.GetValue(entry);
+
+            var store = Activator.CreateInstance(storeType, new object[] { directory })!;
+            var addText = storeType.GetMethod("AddText")!;
+            var getImagePath = storeType.GetMethod("GetImagePath")!;
+
+            using (var image = new Bitmap(16, 12))
+            {
+                storeType.GetMethod("AddImage")!.Invoke(
+                    store,
+                    new object?[] { image, DateTime.Now });
+            }
+
+            var imagePath = (string?)getImagePath.Invoke(store, new[] { Entries(store)[0]! });
+            for (var index = 0; index < maxEntries; index++)
+            {
+                addText.Invoke(store, new object?[] { "记录" + index, DateTime.Now });
+            }
+
+            Check(Entries(store).Count == maxEntries,
+                "clipboard history keeps only the newest 100 entries");
+            Check(EntryText(Entries(store)[0]!) == "记录99"
+                && EntryText(Entries(store)[maxEntries - 1]!) == "记录0",
+                "clipboard history drops the oldest entry after reaching the limit");
+            Check(imagePath is not null && !File.Exists(imagePath),
+                "trimming clipboard history removes the dropped image file");
+
+            addText.Invoke(store, new object?[] { "第 101 条", DateTime.Now });
+            Check(Entries(store).Count == maxEntries
+                && EntryText(Entries(store)[0]!) == "第 101 条"
+                && EntryText(Entries(store)[maxEntries - 1]!) == "记录1",
+                "adding another copy keeps the 100 most recent entries");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+
+        var startupDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "DeskNote.ClipboardStartupLimitTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(startupDirectory);
+        try
+        {
+            var now = DateTime.Now;
+            var json = new StringBuilder("[");
+            for (var index = 0; index < 105; index++)
+            {
+                if (index > 0)
+                {
+                    json.Append(',');
+                }
+
+                json.Append("{\"Id\":\"startup-").Append(index)
+                    .Append("\",\"CopiedAt\":\"").Append(now.AddSeconds(-index).ToString("O"))
+                    .Append("\",\"Kind\":0,\"Text\":\"旧记录").Append(index)
+                    .Append("\",\"Files\":[]}");
+            }
+
+            json.Append(']');
+            File.WriteAllText(
+                Path.Combine(startupDirectory, "clipboard-history.json"),
+                json.ToString(),
+                new UTF8Encoding(false));
+
+            var storeType = Assembly.Load("DeskNote").GetType("DeskNote.ClipboardHistoryStore")!;
+            var startupStore = Activator.CreateInstance(storeType, new object[] { startupDirectory })!;
+            var startupEntries = (System.Collections.IList)storeType.GetProperty("Entries")!
+                .GetValue(startupStore)!;
+            string? StartupText(object entry) =>
+                (string?)entry.GetType().GetProperty("Text")!.GetValue(entry);
+            Check(startupEntries.Count == maxEntries
+                && StartupText(startupEntries[0]!) == "旧记录0"
+                && StartupText(startupEntries[maxEntries - 1]!) == "旧记录99",
+                "startup trims existing clipboard history to the newest 100 entries");
+        }
+        finally
+        {
+            Directory.Delete(startupDirectory, recursive: true);
+        }
+    }
+
+    private static void RunClipboardHistoryDeduplicationChecks()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "DeskNote.ClipboardDedupTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var assembly = Assembly.Load("DeskNote");
+            var storeType = assembly.GetType("DeskNote.ClipboardHistoryStore")!;
+            var entriesProperty = storeType.GetProperty("Entries")!;
+            System.Collections.IList Entries(object target) =>
+                (System.Collections.IList)entriesProperty.GetValue(target)!;
+            T EntryValue<T>(object entry, string property) =>
+                (T)entry.GetType().GetProperty(property)!.GetValue(entry)!;
+
+            var store = Activator.CreateInstance(storeType, new object[] { directory })!;
+            var addText = storeType.GetMethod("AddText")!;
+            var addFiles = storeType.GetMethod("AddFiles")!;
+            var addImage = storeType.GetMethod("AddImage")!;
+            var now = DateTime.Now;
+
+            var firstText = addText.Invoke(
+                store,
+                new object?[] { "相同文本", now.AddMinutes(-2) })!;
+            var duplicateText = addText.Invoke(
+                store,
+                new object?[] { "相同文本", now })!;
+            Check(ReferenceEquals(firstText, duplicateText),
+                "duplicate text reuses the existing entry");
+            Check(Entries(store).Count == 1
+                && EntryValue<DateTime>(Entries(store)[0]!, "CopiedAt") == now,
+                "duplicate text updates the existing entry instead of adding a row");
+
+            addText.Invoke(store, new object?[] { "另一段文本", now.AddSeconds(1) });
+            addText.Invoke(store, new object?[] { "相同文本", now.AddSeconds(2) });
+            Check(Entries(store).Count == 2
+                && EntryValue<string>(Entries(store)[0]!, "Text") == "相同文本",
+                "reusing duplicate text moves it back to the top");
+
+            var files = new[] { @"C:\Temp\desk-note-a.txt", @"C:\Temp\desk-note-b.pdf" };
+            var firstFiles = addFiles.Invoke(
+                store,
+                new object?[] { files, now.AddSeconds(3) })!;
+            var duplicateFiles = addFiles.Invoke(
+                store,
+                new object?[] { files, now.AddSeconds(4) })!;
+            Check(ReferenceEquals(firstFiles, duplicateFiles)
+                && Entries(store).Count == 3,
+                "duplicate file lists reuse the existing entry");
+
+            using var image = new Bitmap(16, 12);
+            using (var graphics = Graphics.FromImage(image))
+            {
+                graphics.Clear(Color.CornflowerBlue);
+            }
+
+            var firstImage = addImage.Invoke(
+                store,
+                new object?[] { image, now.AddSeconds(5) })!;
+            var imageDirectory = Path.Combine(directory, "clipboard-images");
+            var imageFileCount = Directory.GetFiles(imageDirectory, "*.png").Length;
+            var duplicateImage = addImage.Invoke(
+                store,
+                new object?[] { image, now.AddSeconds(6) })!;
+            Check(ReferenceEquals(firstImage, duplicateImage)
+                && Entries(store).Count == 4,
+                "duplicate images reuse the existing entry");
+            Check(Directory.GetFiles(imageDirectory, "*.png").Length == imageFileCount,
+                "duplicate images do not write another PNG file");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+
+        var startupDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "DeskNote.ClipboardDedupStartupTests-" + Guid.NewGuid().ToString("N"));
+        var startupImageDirectory = Path.Combine(startupDirectory, "clipboard-images");
+        Directory.CreateDirectory(startupImageDirectory);
+        try
+        {
+            var now = DateTime.Now;
+            var oldImagePath = Path.Combine(startupImageDirectory, "old.png");
+            var newImagePath = Path.Combine(startupImageDirectory, "new.png");
+            using (var image = new Bitmap(16, 12))
+            using (var graphics = Graphics.FromImage(image))
+            using (var stream = new MemoryStream())
+            {
+                graphics.Clear(Color.SeaGreen);
+                image.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                var bytes = stream.ToArray();
+                File.WriteAllBytes(oldImagePath, bytes);
+                File.WriteAllBytes(newImagePath, bytes);
+            }
+
+            var json = new StringBuilder("[")
+                .Append("{\"Id\":\"text-old\",\"CopiedAt\":\"")
+                .Append(now.AddMinutes(-4).ToString("O"))
+                .Append("\",\"Kind\":0,\"Text\":\"历史重复文本\",\"Files\":[]},")
+                .Append("{\"Id\":\"image-old\",\"CopiedAt\":\"")
+                .Append(now.AddMinutes(-3).ToString("O"))
+                .Append("\",\"Kind\":1,\"ImageFile\":\"old.png\",")
+                .Append("\"ImageWidth\":16,\"ImageHeight\":12,\"Files\":[]},")
+                .Append("{\"Id\":\"image-new\",\"CopiedAt\":\"")
+                .Append(now.AddMinutes(-2).ToString("O"))
+                .Append("\",\"Kind\":1,\"ImageFile\":\"new.png\",")
+                .Append("\"ImageWidth\":16,\"ImageHeight\":12,\"Files\":[]},")
+                .Append("{\"Id\":\"text-new\",\"CopiedAt\":\"")
+                .Append(now.AddMinutes(-1).ToString("O"))
+                .Append("\",\"Kind\":0,\"Text\":\"历史重复文本\",\"Files\":[]}]");
+            File.WriteAllText(
+                Path.Combine(startupDirectory, "clipboard-history.json"),
+                json.ToString(),
+                new UTF8Encoding(false));
+
+            var storeType = Assembly.Load("DeskNote").GetType("DeskNote.ClipboardHistoryStore")!;
+            var startupStore = Activator.CreateInstance(storeType, new object[] { startupDirectory })!;
+            var startupEntries = (System.Collections.IList)storeType.GetProperty("Entries")!
+                .GetValue(startupStore)!;
+            Check(startupEntries.Count == 2,
+                "startup removes existing duplicate text and image entries");
+            Check(!File.Exists(oldImagePath) && File.Exists(newImagePath),
+                "startup keeps only the newest duplicate image file");
+
+            var reloaded = Activator.CreateInstance(storeType, new object[] { startupDirectory })!;
+            Check(((System.Collections.IList)storeType.GetProperty("Entries")!
+                    .GetValue(reloaded)!).Count == 2,
+                "deduplicated history stays deduplicated after another restart");
+        }
+        finally
+        {
+            Directory.Delete(startupDirectory, recursive: true);
         }
     }
 

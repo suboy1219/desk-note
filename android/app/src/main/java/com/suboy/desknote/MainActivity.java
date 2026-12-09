@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LocalStore store; private EditText editor; private TextView status; private LinearLayout toolbar;
-    private boolean dark, loading, busy, dirty, queuedSync; private String savedText = "";
+    private boolean dark, loading, busy, dirty, queuedSync, stopped; private String savedText = "";
     private final Runnable saveTask = () -> save(true);
     private final Runnable syncTask = () -> { if (store.enabled() && store.autoSync()) synchronize(null, null, null); };
     private int paper, ink, muted, accent, footer;
@@ -233,7 +233,7 @@ public final class MainActivity extends Activity {
         EditText user = field(fields, "用户名", store.prefs.getString("user", ""), "WebDAV 用户名", android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         String secret = ""; try { secret = store.password(); } catch (Exception e) { message("密码无法解密，请重新填写"); }
         EditText password = field(fields, "密码 / 应用密码", secret, "密码只保存在此设备", android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        CheckBox auto = new CheckBox(this); auto.setText("保存后自动同步（应用使用期间）"); auto.setChecked(store.autoSync()); fields.addView(auto);
+        CheckBox auto = new CheckBox(this); auto.setText("保存和回到前台时自动同步（不常驻后台）"); auto.setChecked(store.autoSync()); fields.addView(auto);
         TextView hint = label("与电脑填写相同的 note.txt 地址即可互通。\n公网地址须使用 HTTPS。密码由 Android Keystore 加密。\n局域网 HTTP 会明文传输凭据，请仅用于可信网络。", 12, muted); fields.addView(hint);
         TextView feedback = label("", 13, muted); fields.addView(feedback);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("云同步设置").setView(scroll)
@@ -298,6 +298,15 @@ public final class MainActivity extends Activity {
             } catch (Exception e) { handler.post(() -> message("导出失败：" + friendly(e))); } });
         }
     }
+    @Override protected void onResume() {
+        super.onResume();
+        if (!stopped) return;
+        stopped = false;
+        if (busy) return;
+        handler.removeCallbacks(syncTask);
+        handler.postDelayed(syncTask, 800);
+    }
+    @Override protected void onStop() { stopped = true; super.onStop(); }
     private void importFile(Uri uri) {
         if (busy) { message("正在同步，请稍后添加附件"); return; }
         String name = "附件";
@@ -389,7 +398,7 @@ public final class MainActivity extends Activity {
                 try { startActivityForResult(intent,EXPORT_NOTE); } catch (ActivityNotFoundException e) { message("系统没有可用的文件选择器"); }
             }
             if (item.getTitle().equals("关于")) new AlertDialog.Builder(this).setTitle("DeskNote · 便签 " + BuildConfig.VERSION_NAME)
-                .setMessage("Android 客户端\n\n便签自动保存；支持图片和文件附件、WebDAV 同步及冲突选择。\n\n自动同步仅在应用使用期间触发；不常驻后台。导出 note.txt 包含附件引用，附件文件需另行保存。")
+                .setMessage("Android 客户端\n\n便签自动保存；支持图片和文件附件、WebDAV 同步及冲突选择。\n\n自动同步仅在应用使用期间触发，回到前台时会检查一次；不常驻后台。导出 note.txt 包含附件引用，附件文件需另行保存。")
                 .setPositiveButton("知道了",null).show();
             return true;
         }); menu.show();

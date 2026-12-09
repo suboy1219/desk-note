@@ -17,7 +17,7 @@ A quiet Windows desktop notepad. Press `Alt+F3` (customizable), capture a though
 - **Always within reach**: a global shortcut shows or hides the note, brought to the front and focused. The default is `Alt+F3`; change it in **设置** at the bottom right.
 - **Stay focused**: switching to another app removes the always-on-top state and moves the note behind other windows. No taskbar button during normal use.
 - **System tray**: click the tray icon to show the note, or right-click to show, hide, or exit the app.
-- **Clipboard history**: switch between the **便签 / 剪贴板** tabs at the top of the window. While DeskNote is running, it records text, images, and file lists copied from any app. Search the history, click **复制** or double-click an entry to copy it back, or right-click to delete one item. **清空** clears everything immediately, and the history also clears automatically every day at 23:00; if DeskNote was not running at that time, stale records are removed on the next launch.
+- **Clipboard history**: switch between the **便签 / 剪贴板** tabs at the top of the window. While DeskNote is running, it records text, images, and file lists copied from any app and keeps the most recent 100 entries. Duplicate content is not added again; copying it moves the existing entry to the front and refreshes its time. Search the history, click **复制** or double-click an entry to copy it back, or right-click to delete one item. **清空** clears everything immediately, and the history also clears automatically every day at 23:00; if DeskNote was not running at that time, stale records are removed on the next launch.
 - **Screenshots and pinned images**: press `F1` or click **截图** at the bottom right to select a screen region, annotate it with rectangles and lines, then copy it, save it as PNG, pin it as an always-on-top image, or add it directly to the note as an attachment. Press `F3` to pin an image from the clipboard near the pointer. Pins can be moved, resized, copied, saved, or closed. **设置** lets you change the capture / pin shortcuts, the default save folder, and whether the note hides during capture; right-click **截图** or use the tray menu for quick shortcut changes.
 - **Automatic saving**: saves about 0.6 seconds after typing stops, and on focus loss or exit.
 - **Image and file attachments**: click **附件** at the bottom right to choose an image or any file, or press `Ctrl+V` to add a screenshot / image from the clipboard. Each attachment shows a paperclip icon and its filename and opens in the system default app. Right-click the icon to rename it, replace the file, or delete it. Attachments upload and download with WebDAV automatically, up to 100 MB per file.
@@ -34,8 +34,8 @@ Choose a **Windows x64** ZIP from [Releases](https://github.com/suboy1219/desk-n
 
 | File | Best for | Requirements |
 | --- | --- | --- |
-| `DeskNote-v1.6.0-win-x64-standalone.zip` | Recommended for most users | Includes the .NET runtime |
-| `DeskNote-v1.6.0-win-x64-framework-dependent.zip` | Users who already have .NET | .NET 10 Desktop Runtime x64 |
+| `DeskNote-v1.6.1-win-x64-standalone.zip` | Recommended for most users | Includes the .NET runtime |
+| `DeskNote-v1.6.1-win-x64-framework-dependent.zip` | Users who already have .NET | .NET 10 Desktop Runtime x64 |
 | `SHA256SUMS.txt` | Verifying downloads | Compare SHA-256 file hashes |
 
 Supports Windows 10 / 11 x64; no installer is needed. The standalone build extracts its bundled native libraries to a temporary directory on first launch. The smaller build requires [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -72,13 +72,13 @@ The first click on **云同步** at the bottom right opens setup; after configur
 
 Behavior:
 
-- Syncs on launch and after saves. With automatic sync off, use `Ctrl+Shift+S`, **立即同步** in the tray menu, or right-click the **云同步** button.
+- Syncs on launch, when returning to the foreground, and after saves. With automatic sync off, use `Ctrl+Shift+S`, **立即同步** in the tray menu, or right-click the **云同步** button.
 - On the first sync, if local and remote both contain different content, you choose which side to keep.
 - Later syncs compare against the last sync state. If both sides changed, a side-by-side dialog prevents silent overwrites.
 - The remote side stores a UTF-8 plain-text `note.txt` (2 MB limit) and an `attachments/` directory next to it. Each attachment is limited to 100 MB.
 - Each line of `note.txt` is still one entry; attachment entries use a dedicated marker in the same file. Attachment bodies are content-addressed, verified during sync, and missing copies are downloaded automatically.
 - Right-click an icon to rename, replace, or delete it. Deletion removes the local cache immediately and removes the old remote file after the note syncs successfully. Failed cloud cleanup is queued and retried on the next sync.
-- Sync also detects attachment references removed directly from the note. Cleanup rechecks the remote note and pauses if another device has changed it; referenced files are retained. Orphans left by older versions and already absent from the remote note are not scanned or deleted automatically.
+- Every successful sync scans the local and remote `attachments` directories and removes files no longer referenced by `note.txt`, along with empty hash folders; orphans left by older versions are reclaimed too. Files created in the last 10 minutes, referenced files, and directories containing unknown content are retained. Cleanup rechecks the remote note and pauses until the next sync if another device has changed it.
 - The password is encrypted with Windows DPAPI and can only be decrypted by the current Windows user. Re-enter it after moving to another PC or Windows user.
 - Public addresses must use HTTPS. HTTP for localhost or a LAN address shows a security warning.
 
@@ -108,7 +108,7 @@ The app starts hidden at sign-in; press your current shortcut (default `Alt+F3`)
 
 Exit the app before copying or restoring both `note.txt` and the `attachments` folder for a complete backup. Copying only `note.txt` keeps attachment icons but not the attachment files. To update, replace the program files; your note is stored separately. Delete `settings.json` to restore the default light theme, the `Alt+F3`, `F1`, and `F3` shortcuts, and to clear WebDAV settings. The WebDAV password is never stored in plaintext in that file.
 
-Clipboard history is separate from the note and is never uploaded through WebDAV. History text and file paths are stored locally in plain text in `clipboard-history.json`, and images are stored as PNG files; all of these records and images are deleted automatically every day at 23:00.
+Clipboard history is separate from the note and is never uploaded through WebDAV. History text and file paths are stored locally in plain text in `clipboard-history.json`, and images are stored as PNG files. Duplicate content is removed automatically, only the most recent 100 entries are kept, and all of these records and images are deleted automatically every day at 23:00.
 
 ## Build from source
 
@@ -152,7 +152,7 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 | --- | --- |
 | `Program.cs` | Entry point, single-instance handling, and launch arguments |
 | `NoteForm.cs` | Editing, automatic saving, themes, and window behavior |
-| `ClipboardHistory.cs` | Clipboard history model, local persistence, and the daily 23:00 cutoff |
+| `ClipboardHistory.cs` | Clipboard history model, local persistence, 100-entry limit, and the daily 23:00 cutoff |
 | `ClipboardHistoryView.cs` | Clipboard tab search, entry list, and copy / delete UI |
 | `HotkeyDialog.cs` | Shortcut-change dialog and key validation |
 | `SettingsDialog.cs` | Unified settings for shortcuts, capture behavior, and save location |

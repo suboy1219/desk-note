@@ -91,9 +91,261 @@ await Run("unsafe pending paths are discarded without deletion", async s =>
     Check(s.Settings.PendingAttachmentDeletions.Count == 0);
     Check(s.Methods.SequenceEqual(new[] { "GET" }));
 });
-Console.WriteLine("PASS: 10 desktop sync regression checks");
+await Run("orphaned local attachments are cleaned", async s =>
+{
+    s.Cleanup = true;
+    var marker = s.Attachment.ToMarker();
+    await s.CacheAttachment();
+    var orphan = AttachmentRef.Create(
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("orphan-local"))),
+        5,
+        "old.png");
+    var orphanPath = s.Store.GetLocalPath(orphan);
+    Directory.CreateDirectory(Path.GetDirectoryName(orphanPath)!);
+    await File.WriteAllTextAsync(orphanPath, "image");
+    File.SetLastWriteTimeUtc(orphanPath, DateTime.UtcNow.AddHours(-1));
+    s.Handler = request =>
+    {
+        var path = request.Url!.AbsolutePath;
+        if (request.HttpMethod == "GET" && path == "/dav/note.txt")
+        {
+            return (marker, 200);
+        }
+
+        if (request.HttpMethod == "HEAD"
+            && path == "/dav/" + s.Attachment.RelativePath)
+        {
+            return ("", 200);
+        }
+
+        if (request.HttpMethod == "PROPFIND" && path == "/dav/attachments/")
+        {
+            return (MultiStatus(), 207);
+        }
+
+        return ("Unexpected request", 500);
+    };
+
+    var result = await s.Sync(marker, marker);
+    Check(result.Status == WebDavSyncStatus.UpToDate && result.Warning is null);
+    Check(!File.Exists(orphanPath));
+    Check(File.Exists(s.Store.GetLocalPath(s.Attachment)));
+});
+await Run("orphaned remote attachments and empty folders are cleaned", async s =>
+{
+    s.Cleanup = true;
+    var marker = s.Attachment.ToMarker();
+    await s.CacheAttachment();
+    var orphan = AttachmentRef.Create(
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("orphan-remote"))),
+        5,
+        "old.png");
+    var old = DateTimeOffset.UtcNow.AddHours(-1);
+    var fileDeleted = false;
+    var directoryDeleted = false;
+    s.Handler = request =>
+    {
+        var path = request.Url!.AbsolutePath;
+        if (request.HttpMethod == "GET" && path == "/dav/note.txt")
+        {
+            return (marker, 200);
+        }
+
+        if (request.HttpMethod == "HEAD"
+            && path == "/dav/" + s.Attachment.RelativePath)
+        {
+            return ("", 200);
+        }
+
+        if (request.HttpMethod == "PROPFIND" && path == "/dav/attachments/")
+        {
+            return (MultiStatus(
+                DavEntry("/dav/attachments/" + s.Attachment.Id + "/", true, old),
+                DavEntry("/dav/attachments/" + orphan.Id + "/", true, old)), 207);
+        }
+
+        if (request.HttpMethod == "PROPFIND"
+            && path == "/dav/attachments/" + orphan.Id + "/")
+        {
+            return (fileDeleted
+                ? MultiStatus()
+                : MultiStatus(DavEntry("/dav/" + orphan.RelativePath, false, old)), 207);
+        }
+
+        if (request.HttpMethod == "DELETE"
+            && path == "/dav/" + orphan.RelativePath)
+        {
+            fileDeleted = true;
+            return ("", 204);
+        }
+
+        if (request.HttpMethod == "DELETE"
+            && path == "/dav/attachments/" + orphan.Id + "/")
+        {
+            directoryDeleted = true;
+            return ("", 204);
+        }
+
+        return ("Unexpected request", 500);
+    };
+
+    var result = await s.Sync(marker, marker);
+    Check(result.Status == WebDavSyncStatus.UpToDate && result.Warning is null);
+    Check(fileDeleted && directoryDeleted);
+    Check(s.Methods.Count(method => method == "DELETE") == 2);
+});
+await Run("recent remote orphan is retained", async s =>
+{
+    s.Cleanup = true;
+    var marker = s.Attachment.ToMarker();
+    await s.CacheAttachment();
+    var orphan = AttachmentRef.Create(
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("young-remote"))),
+        5,
+        "new.png");
+    var now = DateTimeOffset.UtcNow;
+    s.Handler = request =>
+    {
+        var path = request.Url!.AbsolutePath;
+        if (request.HttpMethod == "GET" && path == "/dav/note.txt")
+        {
+            return (marker, 200);
+        }
+
+        if (request.HttpMethod == "HEAD"
+            && path == "/dav/" + s.Attachment.RelativePath)
+        {
+            return ("", 200);
+        }
+
+        if (request.HttpMethod == "PROPFIND" && path == "/dav/attachments/")
+        {
+            return (MultiStatus(
+                DavEntry("/dav/attachments/" + s.Attachment.Id + "/", true, now),
+                DavEntry("/dav/attachments/" + orphan.Id + "/", true, now)), 207);
+        }
+
+        if (request.HttpMethod == "PROPFIND"
+            && path == "/dav/attachments/" + orphan.Id + "/")
+        {
+            return (MultiStatus(
+                DavEntry("/dav/" + orphan.RelativePath, false, now)), 207);
+        }
+
+        return ("Unexpected request", 500);
+    };
+
+    var result = await s.Sync(marker, marker);
+    Check(result.Status == WebDavSyncStatus.UpToDate && result.Warning is null);
+    Check(!s.Methods.Contains("DELETE"));
+});
+await Run("cleanup pauses when the remote note changes", async s =>
+{
+    s.Cleanup = true;
+    var marker = s.Attachment.ToMarker();
+    await s.CacheAttachment();
+    var orphan = AttachmentRef.Create(
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("changed-remote"))),
+        5,
+        "old.png");
+    var old = DateTimeOffset.UtcNow.AddHours(-1);
+    var noteReads = 0;
+    s.Handler = request =>
+    {
+        var path = request.Url!.AbsolutePath;
+        if (request.HttpMethod == "GET" && path == "/dav/note.txt")
+        {
+            noteReads++;
+            return (noteReads == 1 ? marker : "", 200);
+        }
+
+        if (request.HttpMethod == "HEAD"
+            && path == "/dav/" + s.Attachment.RelativePath)
+        {
+            return ("", 200);
+        }
+
+        if (request.HttpMethod == "PROPFIND" && path == "/dav/attachments/")
+        {
+            return (MultiStatus(
+                DavEntry("/dav/attachments/" + s.Attachment.Id + "/", true, old),
+                DavEntry("/dav/attachments/" + orphan.Id + "/", true, old)), 207);
+        }
+
+        return ("Unexpected request", 500);
+    };
+
+    var result = await s.Sync(marker, marker);
+    Check(result.Status == WebDavSyncStatus.UpToDate && result.Warning is null);
+    Check(!s.Methods.Contains("DELETE"));
+});
+await Run("unknown remote content blocks folder cleanup", async s =>
+{
+    s.Cleanup = true;
+    var marker = s.Attachment.ToMarker();
+    await s.CacheAttachment();
+    var orphan = AttachmentRef.Create(
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("unknown-remote"))),
+        5,
+        "old.png");
+    var old = DateTimeOffset.UtcNow.AddHours(-1);
+    s.Handler = request =>
+    {
+        var path = request.Url!.AbsolutePath;
+        if (request.HttpMethod == "GET" && path == "/dav/note.txt")
+        {
+            return (marker, 200);
+        }
+
+        if (request.HttpMethod == "HEAD"
+            && path == "/dav/" + s.Attachment.RelativePath)
+        {
+            return ("", 200);
+        }
+
+        if (request.HttpMethod == "PROPFIND" && path == "/dav/attachments/")
+        {
+            return (MultiStatus(
+                DavEntry("/dav/attachments/" + s.Attachment.Id + "/", true, old),
+                DavEntry("/dav/attachments/" + orphan.Id + "/", true, old)), 207);
+        }
+
+        if (request.HttpMethod == "PROPFIND"
+            && path == "/dav/attachments/" + orphan.Id + "/")
+        {
+            return (MultiStatus(
+                DavEntry("/dav/attachments/" + orphan.Id + "/notes.txt", false, old)), 207);
+        }
+
+        return ("Unexpected request", 500);
+    };
+
+    var result = await s.Sync(marker, marker);
+    Check(result.Status == WebDavSyncStatus.UpToDate && result.Warning is null);
+    Check(!s.Methods.Contains("DELETE"));
+});
+Console.WriteLine("PASS: 15 desktop sync regression checks");
 
 static void Check(bool condition) { if (!condition) throw new Exception("Assertion failed"); }
+static string DavEntry(string href, bool isCollection, DateTimeOffset? modified)
+{
+    var escapedHref = System.Security.SecurityElement.Escape(href) ?? "";
+    var resourceType = isCollection
+        ? "<d:resourcetype><d:collection/></d:resourcetype>"
+        : "<d:resourcetype/>";
+    var modifiedXml = modified is { } value
+        ? "<d:getlastmodified>"
+            + value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+            + "</d:getlastmodified>"
+        : "";
+    return "<d:response><d:href>" + escapedHref + "</d:href><d:propstat><d:prop>"
+        + resourceType + modifiedXml
+        + "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>";
+}
+static string MultiStatus(params string[] entries) =>
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\">"
+    + string.Concat(entries)
+    + "</d:multistatus>";
 static async Task Run(string name, Func<Scenario, Task> test)
 {
     await using var scenario = new Scenario();
@@ -109,6 +361,8 @@ sealed class Scenario : IAsyncDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "DeskNote-SyncTests-" + Guid.NewGuid());
     private readonly AttachmentStore _store;
     public readonly List<string> Methods = [], Paths = [];
+    public bool Cleanup;
+    public Func<HttpListenerRequest, (string Text, int Code)>? Handler;
     public AttachmentRef Attachment = AttachmentRef.Create(
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("image"))), 5, "image.png");
     public WebDavSettings Settings;
@@ -126,6 +380,7 @@ sealed class Scenario : IAsyncDisposable
         _server = Serve();
     }
     public void Reply(string text, int code = 200) => _responses.Enqueue((text, code));
+    public AttachmentStore Store => _store;
     public async Task CacheAttachment()
     {
         var file = _store.GetLocalPath(Attachment);
@@ -140,7 +395,8 @@ sealed class Scenario : IAsyncDisposable
         {
             if (FailPersistence) throw new IOException("Disk full");
             Persisted = string.Join("\n", Settings.PendingAttachmentDeletions);
-        }).SyncAsync(local, _ => ConflictResolution.Cancel, CancellationToken.None);
+        }, automaticAttachmentCleanup: Cleanup)
+            .SyncAsync(local, _ => ConflictResolution.Cancel, CancellationToken.None);
     }
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     private async Task Serve()
@@ -153,7 +409,11 @@ sealed class Scenario : IAsyncDisposable
             Methods.Add(context.Request.HttpMethod); Paths.Add(context.Request.Url!.AbsolutePath);
             using var requestBody = new StreamReader(context.Request.InputStream);
             await requestBody.ReadToEndAsync();
-            var reply = _responses.TryDequeue(out var next) ? next : ("Unexpected request", 500);
+            var reply = Handler is not null
+                ? Handler(context.Request)
+                : _responses.TryDequeue(out var next)
+                    ? next
+                    : ("Unexpected request", 500);
             context.Response.StatusCode = reply.Item2;
             context.Response.Headers["ETag"] = "\"test\"";
             var bytes = Encoding.UTF8.GetBytes(reply.Item1);

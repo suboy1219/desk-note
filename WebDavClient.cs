@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace DeskNote;
 
@@ -39,6 +42,12 @@ internal sealed class WebDavException : Exception
 }
 
 internal sealed record RemoteNote(string Text, string? ETag, DateTimeOffset? LastModified);
+
+internal sealed record WebDavEntry(
+    string RelativePath,
+    bool IsCollection,
+    long? Length,
+    DateTimeOffset? LastModified);
 
 internal sealed class WebDavClient : IDisposable
 {
@@ -370,6 +379,80 @@ internal sealed class WebDavClient : IDisposable
         ThrowIfNotSuccess(response, "删除远端附件");
     }
 
+    public async Task DeleteCollectionAsync(
+        string relativePath,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BuildChildUri(relativePath, collection: true));
+        using var response = await SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict)
+        {
+            return;
+        }
+
+        ThrowIfNotSuccess(response, "删除远端附件目录");
+    }
+
+    public async Task<IReadOnlyList<WebDavEntry>?> ListCollectionAsync(
+        string relativePath,
+        CancellationToken cancellationToken)
+    {
+        var uri = BuildChildUri(relativePath, collection: true);
+        using var request = new HttpRequestMessage(new HttpMethod("PROPFIND"), uri);
+        request.Headers.TryAddWithoutValidation("Depth", "1");
+        request.Content = new StringContent(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                + "<d:propfind xmlns:d=\"DAV:\"><d:prop>"
+                + "<d:resourcetype/><d:getlastmodified/><d:getcontentlength/>"
+                + "</d:prop></d:propfind>",
+            Encoding.UTF8,
+            "application/xml");
+
+        using var response = await SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return Array.Empty<WebDavEntry>();
+        }
+
+        if (response.StatusCode is HttpStatusCode.MethodNotAllowed
+            or HttpStatusCode.NotImplemented)
+        {
+            return null;
+        }
+
+        ThrowIfNotSuccess(response, "列出远端附件");
+
+        const int maxListingChars = 4 * 1024 * 1024;
+        if (response.Content.Headers.ContentLength > maxListingChars)
+        {
+            throw new WebDavException(
+                WebDavFailureKind.Server,
+                "远端附件目录列表过大，已停止读取。");
+        }
+
+        var xml = await response.Content
+            .ReadAsStringAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (xml.Length > maxListingChars)
+        {
+            throw new WebDavException(
+                WebDavFailureKind.Server,
+                "远端附件目录列表过大，已停止读取。");
+        }
+
+        return ParseMultiStatus(xml, uri, relativePath);
+    }
+
     public async Task TestAsync(CancellationToken cancellationToken)
     {
         using (var head = new HttpRequestMessage(HttpMethod.Head, _fileUri))
@@ -477,22 +560,139 @@ internal sealed class WebDavClient : IDisposable
         }
     }
 
-    private Uri BuildChildUri(string relativePath)
+    private Uri BuildChildUri(string relativePath, bool collection = false)
     {
         var segments = relativePath
             .Replace('\\', '/')
             .Split('/', StringSplitOptions.RemoveEmptyEntries)
             .Select(Uri.EscapeDataString);
         var child = new Uri(_fileUri, string.Join('/', segments));
-        if (string.IsNullOrEmpty(_fileUri.Query))
+        var builder = new UriBuilder(child);
+        if (collection && !builder.Path.EndsWith('/'))
         {
-            return child;
+            builder.Path += "/";
         }
 
-        return new UriBuilder(child)
+        if (!string.IsNullOrEmpty(_fileUri.Query))
         {
-            Query = _fileUri.Query.TrimStart('?'),
-        }.Uri;
+            builder.Query = _fileUri.Query.TrimStart('?');
+        }
+
+        return builder.Uri;
+    }
+
+    private static IReadOnlyList<WebDavEntry> ParseMultiStatus(
+        string xml,
+        Uri requestUri,
+        string requestedRelativePath)
+    {
+        XDocument document;
+        try
+        {
+            document = XDocument.Parse(xml);
+        }
+        catch (XmlException ex)
+        {
+            throw new WebDavException(
+                WebDavFailureKind.Server,
+                "远端附件目录列表格式无效。",
+                ex);
+        }
+
+        XNamespace dav = "DAV:";
+        var result = new List<WebDavEntry>();
+        var requestPath = requestUri.AbsolutePath;
+        var relativeBase = requestedRelativePath.Trim('/');
+
+        foreach (var response in document.Descendants(dav + "response"))
+        {
+            var href = (string?)response.Element(dav + "href");
+            if (string.IsNullOrWhiteSpace(href))
+            {
+                continue;
+            }
+
+            Uri? absolute = null;
+            if (!Uri.TryCreate(href, UriKind.Absolute, out absolute)
+                && !Uri.TryCreate(requestUri, href, out absolute))
+            {
+                continue;
+            }
+
+            if (!string.Equals(absolute.Scheme, requestUri.Scheme, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(absolute.Host, requestUri.Host, StringComparison.OrdinalIgnoreCase)
+                || absolute.Port != requestUri.Port
+                || !absolute.AbsolutePath.StartsWith(requestPath, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var escaped = absolute.AbsolutePath[requestPath.Length..].Trim('/');
+            if (escaped.Length == 0)
+            {
+                continue;
+            }
+
+            var segments = escaped.Split('/');
+            if (segments.Length != 1)
+            {
+                continue;
+            }
+
+            string name;
+            try
+            {
+                name = Uri.UnescapeDataString(segments[0]);
+            }
+            catch (UriFormatException)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(name)
+                || name is "." or ".."
+                || name.Contains('/')
+                || name.Contains('\\')
+                || name.Contains(':'))
+            {
+                continue;
+            }
+
+            var isCollection = response.Descendants(dav + "collection").Any();
+            long? length = null;
+            var lengthText = response.Descendants(dav + "getcontentlength")
+                .Select(element => element.Value)
+                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+            if (long.TryParse(
+                    lengthText,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out var parsedLength))
+            {
+                length = parsedLength;
+            }
+
+            DateTimeOffset? lastModified = null;
+            var modifiedText = response.Descendants(dav + "getlastmodified")
+                .Select(element => element.Value)
+                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+            if (DateTimeOffset.TryParse(
+                    modifiedText,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out var parsedModified))
+            {
+                lastModified = parsedModified;
+            }
+
+            result.Add(new WebDavEntry(
+                relativeBase + "/" + name,
+                isCollection,
+                length,
+                lastModified));
+        }
+
+        return result;
     }
 
     private async Task<RemoteFileState> GetFileStateWithPropFindAsync(

@@ -35,15 +35,22 @@ internal sealed record WebDavSyncResult(
 
 internal sealed class WebDavSyncService
 {
+    private static readonly TimeSpan AttachmentCleanupMinimumAge = TimeSpan.FromMinutes(10);
     private readonly WebDavSettings _settings;
     private readonly AttachmentStore _attachments;
     private readonly Action? _persistSettings;
+    private readonly bool _automaticAttachmentCleanup;
 
-    public WebDavSyncService(WebDavSettings settings, AttachmentStore attachments, Action? persistSettings = null)
+    public WebDavSyncService(
+        WebDavSettings settings,
+        AttachmentStore attachments,
+        Action? persistSettings = null,
+        bool automaticAttachmentCleanup = true)
     {
         _settings = settings;
         _attachments = attachments;
         _persistSettings = persistSettings;
+        _automaticAttachmentCleanup = automaticAttachmentCleanup;
     }
 
     public async Task<WebDavSyncResult> SyncAsync(
@@ -95,7 +102,11 @@ internal sealed class WebDavSyncService
                             finalText,
                             cancellationToken).ConfigureAwait(false)
                         : null;
-                    var warnings = new[] { attachmentWarning, deletionWarning }
+                    var cleanupWarning = await CleanupUnreferencedAttachmentsAsync(
+                        client,
+                        finalText,
+                        cancellationToken).ConfigureAwait(false);
+                    var warnings = new[] { attachmentWarning, deletionWarning, cleanupWarning }
                         .Where(value => !string.IsNullOrEmpty(value))
                         .ToArray();
                     if (warnings.Length > 0)
@@ -367,6 +378,211 @@ internal sealed class WebDavSyncService
         return failures.Count == 0
             ? null
             : "远端附件清理失败：" + string.Join("；", failures.Take(3));
+    }
+
+    private async Task<string?> CleanupUnreferencedAttachmentsAsync(
+        WebDavClient client,
+        string canonicalText,
+        CancellationToken cancellationToken)
+    {
+        if (!_automaticAttachmentCleanup)
+        {
+            return null;
+        }
+
+        var referenced = AttachmentRef.FindAll(canonicalText);
+        var warnings = new List<string>();
+
+        try
+        {
+            _attachments.CleanupUnreferenced(referenced, AttachmentCleanupMinimumAge);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            warnings.Add("本机旧附件清理失败：" + ex.Message);
+        }
+
+        try
+        {
+            var remoteWarning = await CleanupRemoteAttachmentsAsync(
+                client,
+                canonicalText,
+                referenced,
+                cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(remoteWarning))
+            {
+                warnings.Add(remoteWarning);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (WebDavException ex)
+        {
+            warnings.Add("云端旧附件清理失败：" + ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            warnings.Add("云端旧附件清理失败：" + ex.Message);
+        }
+
+        return warnings.Count == 0 ? null : string.Join(" ", warnings);
+    }
+
+    private async Task<string?> CleanupRemoteAttachmentsAsync(
+        WebDavClient client,
+        string canonicalText,
+        IReadOnlyList<AttachmentRef> localReferences,
+        CancellationToken cancellationToken)
+    {
+        var entries = await client
+            .ListCollectionAsync("attachments", cancellationToken)
+            .ConfigureAwait(false);
+        if (entries is null)
+        {
+            return null;
+        }
+
+        var referencedIds = localReferences
+            .Select(attachment => attachment.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var orphanDirectories = entries
+            .Where(entry => entry.IsCollection
+                && TryGetAttachmentDirectoryId(entry.RelativePath, out var id)
+                && !referencedIds.Contains(id))
+            .ToArray();
+        if (orphanDirectories.Length == 0)
+        {
+            return null;
+        }
+
+        // Do not remove anything if another device has published a different note.
+        var current = await client.DownloadAsync(cancellationToken).ConfigureAwait(false);
+        if (current is null
+            || !string.Equals(
+                Canonicalize(current.Text),
+                canonicalText,
+                StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var referencedPaths = AttachmentRef.FindAll(Canonicalize(current.Text))
+            .Select(attachment => attachment.RelativePath)
+            .ToHashSet(StringComparer.Ordinal);
+        var cutoff = DateTimeOffset.UtcNow - AttachmentCleanupMinimumAge;
+        var failures = new List<string>();
+
+        foreach (var directory in orphanDirectories)
+        {
+            try
+            {
+                var warning = await CleanupRemoteDirectoryAsync(
+                    client,
+                    directory,
+                    referencedPaths,
+                    cutoff,
+                    cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(warning))
+                {
+                    failures.Add(warning);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (WebDavException ex)
+            {
+                failures.Add(ex.Message);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failures.Add(ex.Message);
+            }
+        }
+
+        if (failures.Count == 0)
+        {
+            return null;
+        }
+
+        var detail = string.Join("；", failures.Take(3));
+        if (failures.Count > 3)
+        {
+            detail += "；另有 " + (failures.Count - 3) + " 个";
+        }
+
+        return "云端旧附件清理失败：" + detail;
+    }
+
+    private static async Task<string?> CleanupRemoteDirectoryAsync(
+        WebDavClient client,
+        WebDavEntry directory,
+        HashSet<string> referencedPaths,
+        DateTimeOffset cutoff,
+        CancellationToken cancellationToken)
+    {
+        var entries = await client
+            .ListCollectionAsync(directory.RelativePath, cancellationToken)
+            .ConfigureAwait(false);
+        if (entries is null)
+        {
+            return null;
+        }
+
+        // Unknown content may belong to another app; leave the whole directory alone.
+        foreach (var entry in entries)
+        {
+            if (entry.IsCollection || !IsSafeAttachmentDeletionPath(entry.RelativePath))
+            {
+                return null;
+            }
+        }
+
+        foreach (var entry in entries)
+        {
+            if (referencedPaths.Contains(entry.RelativePath)
+                || entry.LastModified is null
+                || entry.LastModified > cutoff)
+            {
+                continue;
+            }
+
+            await client
+                .DeleteFileAsync(entry.RelativePath, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var remaining = await client
+            .ListCollectionAsync(directory.RelativePath, cancellationToken)
+            .ConfigureAwait(false);
+        if (remaining is null
+            || remaining.Count > 0)
+        {
+            return null;
+        }
+
+        await client
+            .DeleteCollectionAsync(directory.RelativePath, cancellationToken)
+            .ConfigureAwait(false);
+        return null;
+    }
+
+    private static bool TryGetAttachmentDirectoryId(string relativePath, out string id)
+    {
+        var segments = relativePath.Split('/');
+        if (segments.Length == 2
+            && string.Equals(segments[0], "attachments", StringComparison.Ordinal)
+            && AttachmentRef.IsValidId(segments[1]))
+        {
+            id = segments[1];
+            return true;
+        }
+
+        id = string.Empty;
+        return false;
     }
 
     private static bool IsSafeAttachmentDeletionPath(string relativePath)

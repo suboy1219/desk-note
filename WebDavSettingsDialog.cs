@@ -88,7 +88,7 @@ internal sealed class WebDavSettingsDialog : Form
         _password.UseSystemPasswordChar = true;
 
         _autoSync = CreateCheckBox(
-            "保存便签或附件后自动同步（关闭后可用 Ctrl+Shift+S 手动同步）",
+            "保存便签或附件、从后台呼出时自动同步（关闭后可用 Ctrl+Shift+S 手动同步）",
             16,
             256,
             508,

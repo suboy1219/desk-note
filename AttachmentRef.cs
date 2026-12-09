@@ -125,7 +125,7 @@ internal sealed record AttachmentRef
         return result;
     }
 
-    private static bool IsValidId(string value)
+    internal static bool IsValidId(string value)
     {
         if (value.Length != 64)
         {
