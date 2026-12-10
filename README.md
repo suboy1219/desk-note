@@ -8,9 +8,9 @@
 
 [下载最新版本](https://github.com/suboy1219/desk-note/releases/latest) · [所有版本](https://github.com/suboy1219/desk-note/releases)
 
-![DeskNote 亮色与暗色界面示意](docs/images/themes.png)
+![DeskNote 当前亮色与暗色界面示意：彩色条目、剪贴板 tab 与底部工具栏](docs/images/themes.png)
 
-*按实际窗口布局绘制的界面示意，使用公开示例文字；不是实机截图。应用界面目前为中文，支持输入中英文。*
+*按当前窗口布局绘制的界面示意，展示彩色条目、剪贴板入口与底部工具栏；使用公开示例文字，不是实机截图。应用界面目前为中文，支持输入中英文。*
 
 ## 功能
 

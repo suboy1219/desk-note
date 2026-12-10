@@ -8,9 +8,9 @@ A quiet Windows desktop notepad. Press `Alt+F3` (customizable), capture a though
 
 [Download the latest release](https://github.com/suboy1219/desk-note/releases/latest) · [All releases](https://github.com/suboy1219/desk-note/releases)
 
-![Illustration of DeskNote in light and dark themes](docs/images/themes.png)
+![Illustration of DeskNote's current light and dark themes, with colored entries, the clipboard tab, and the footer toolbar](docs/images/themes.png)
 
-*UI illustration based on the application's window layout, using public sample text; this is not a live screenshot. The app currently has a Chinese interface and accepts both Chinese and English text.*
+*UI illustration of the current window layout, showing colored entries, the clipboard tab, and the footer toolbar. It uses public sample text and is not a live screenshot. The app currently has a Chinese interface and accepts both Chinese and English text.*
 
 ## Features
 
