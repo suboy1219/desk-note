@@ -42,6 +42,14 @@ Supports Windows 10 / 11 x64; no installer is needed. The standalone build extra
 
 > There is normally no taskbar button. Click the system tray icon or use your current shortcut (default `Alt+F3`) to bring the note back after hiding it. If another app has claimed the shortcut, DeskNote shows a warning and falls back to a taskbar button; the tray icon remains available.
 
+## Android
+
+The native Android client lives in [`android/`](android/README.md). It supports autosave, attachments, and WebDAV sync on Android 8.0 and later. Run `pwsh -File android/build-apk.ps1` to build a signed APK; the output goes to `dist/android/`. Phones and PCs can sync through the same WebDAV `note.txt` URL.
+
+## HarmonyOS
+
+The ArkTS / ArkUI client lives in [`harmony/`](harmony/README.md) and targets HarmonyOS API 23 and later. It provides autosave, attachments, light and dark themes, and WebDAV sync. Run `pwsh -File harmony/build-hap.ps1 -Install` to build a signed HAP and install it on an authorized USB device; the output goes to `dist/harmony/`. A debug-signed HAP is tied to authorized devices and is not a store-ready package. See the HarmonyOS README for the current feature scope.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -175,7 +183,7 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 ## Limitations
 
 - The note body is plain text; attachments are separate icon entries, without image previews, rich text, or multiple pages.
-- The desktop app supports Windows 10 / 11 x64. The native Android client in [`android/`](android/README.md) supports Android 8.0+, autosave, attachments and compatible WebDAV sync. Build a signed APK with `pwsh -File android/build-apk.ps1`; output is in `dist/android/`. Android does not provide the Windows global hotkey, tray or persistent background sync. There is no iOS or web client.
+- The desktop app supports Windows 10 / 11 x64. The native Android client in [`android/`](android/README.md) supports Android 8.0+, and the ArkTS / ArkUI client in [`harmony/`](harmony/README.md) targets HarmonyOS API 23+. Both provide autosave, attachments, and compatible WebDAV sync, but not the Windows global hotkey, tray, or persistent background sync. There is no iOS or web client.
 - WebDAV sync supports Basic authentication and `note.txt` plus an attachment directory; it does not provide real-time multi-device collaboration or history.
 - Screenshot annotation supports rectangles and lines only; freehand drawing, scrolling capture, OCR, and history are not yet available. Pins are temporary floating windows and close when DeskNote exits.
 - Clipboard history is captured live only while DeskNote is running. If the app is not running at 23:00, stale records are cleared on the next launch. There is currently no pause, pin, or encryption option, and history text and file paths are stored locally in plain text.

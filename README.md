@@ -48,7 +48,7 @@ Android 客户端源码位于 [`android/`](android/README.md)，支持 Android 8
 
 ## 鸿蒙原生版
 
-ArkTS / ArkUI 客户端源码位于 [`harmony/`](harmony/README.md)，提供自动保存、附件、亮暗主题和 WebDAV 同步。运行 `pwsh -File harmony/build-hap.ps1 -Install` 可构建签名 HAP 并安装到已授权的 USB 设备，输出到 `dist/harmony/`。详情及当前功能范围见鸿蒙版说明。
+ArkTS / ArkUI 客户端源码位于 [`harmony/`](harmony/README.md)，面向 HarmonyOS API 23 及以上，提供自动保存、附件、亮暗主题和 WebDAV 同步。运行 `pwsh -File harmony/build-hap.ps1 -Install` 可构建签名 HAP 并安装到已授权的 USB 设备，输出到 `dist/harmony/`。调试签名的 HAP 受设备授权约束，不是应用市场发行包；详情及当前功能范围见鸿蒙版说明。
 
 ## 快捷键
 
@@ -183,7 +183,7 @@ dotnet publish DeskNote.csproj -c Release -r win-x64 -p:SelfContained=false -p:P
 ## 已知限制
 
 - 便签正文仍是纯文本；附件以独立图标条目显示，不提供图片预览、富文本或多页。
-- Windows 桌面版支持 Windows 10 / 11 x64；Android 客户端支持 Android 8.0 及以上，详见 [Android 说明](android/README.md)。手机不提供桌面全局快捷键、系统托盘或常驻后台同步，目前没有 iOS 或网页版本。
+- Windows 桌面版支持 Windows 10 / 11 x64；Android 客户端支持 Android 8.0 及以上，鸿蒙原生版面向 HarmonyOS API 23 及以上，详见 [Android 说明](android/README.md) 和 [鸿蒙版说明](harmony/README.md)。移动端不提供桌面全局快捷键、系统托盘或常驻后台同步，目前没有 iOS 或网页版本。
 - 云同步仅支持 WebDAV Basic 认证和 `note.txt` 加附件目录，不提供多设备实时协作或历史版本。
 - 截图标注目前支持方框和直线，暂不提供自由涂鸦、滚动长截图、OCR 或历史记录；贴图是临时浮窗，退出 DeskNote 后会关闭。
 - 剪贴板历史仅在 DeskNote 运行期间实时捕获；若 23:00 未运行，过期记录会在下次启动时补清。当前不提供暂停捕获、收藏或加密，历史文本和文件路径以本机明文保存。
