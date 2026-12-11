@@ -146,6 +146,7 @@ internal static class Program
             RunScreenshotAnnotationChecks();
             RunPinnedTopMostChecks();
             RunSettingsChecks();
+            RunStartupRegistrationChecks();
             RunClipboardHistoryChecks();
             RunClipboardHistoryLimitChecks();
             RunClipboardHistoryDeduplicationChecks();
@@ -493,16 +494,180 @@ internal static class Program
                     false,
                     pictures,
                     true,
+                    true,
                 })!;
             Check(!(bool)dialogType.GetProperty("HideNoteSetting")!.GetValue(dialog)!,
                 "settings panel receives the hide-note option");
             Check((string)dialogType.GetProperty("SaveDirectorySetting")!.GetValue(dialog)!
                 == pictures,
                 "settings panel receives the save directory");
+            Check((bool)dialogType.GetProperty("StartAtLoginSetting")!.GetValue(dialog)!,
+                "settings panel displays the current startup registration");
+            var startupSwitch = (System.Windows.Forms.CheckBox)dialogType
+                .GetField("_startAtLogin", Private)!.GetValue(dialog)!;
+            startupSwitch.Checked = false;
+            Check(!(bool)dialogType.GetProperty("StartAtLoginSetting")!.GetValue(dialog)!,
+                "settings panel exposes changes to the startup switch");
+            RunSettingsLayoutChecks(dialogType);
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static void RunSettingsLayoutChecks(Type dialogType)
+    {
+        static IEnumerable<System.Windows.Forms.Control> Descendants(System.Windows.Forms.Control parent)
+        {
+            foreach (System.Windows.Forms.Control child in parent.Controls)
+            {
+                yield return child;
+                foreach (var descendant in Descendants(child)) yield return descendant;
+            }
+        }
+
+        foreach (var scale in new[] { 1f, 1.5f, 2f, 3f })
+        {
+            using var dialog = (Form)Activator.CreateInstance(dialogType, new object[]
+            {
+                NativeModAlt, 0x72u, 0u, 0x70u, 0u, 0x72u, true, string.Empty, true, false,
+            })!;
+            dialog.TopMost = false;
+            dialog.Show();
+            Pump();
+
+            // Simulate DPI-scaled controls and fonts, then a smaller monitor's work area.
+            // The real monitor's DPI is kept unchanged during the regression run.
+            var controls = Descendants(dialog).Prepend(dialog).ToArray();
+            var fonts = controls.Select(control => control.Font).ToArray();
+            var factor = scale * 96f / dialog.DeviceDpi;
+            dialog.AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
+            dialog.Scale(new SizeF(factor, factor));
+            for (var i = 0; i < controls.Length; i++)
+            {
+                controls[i].Font = new Font(fonts[i].FontFamily, fonts[i].Size * factor, fonts[i].Style);
+            }
+
+            var workArea = new Rectangle(-1280, 30, 1280, 690);
+            dialogType.GetMethod("FitToWorkingArea", Private)!
+                .Invoke(dialog, new object[] { workArea, true });
+            Pump();
+            Check(workArea.Contains(dialog.Bounds),
+                $"settings fit a monitor with a negative origin at {scale * 100}% scaling");
+
+            var scroll = controls.OfType<System.Windows.Forms.Panel>()
+                .Single(panel => panel.AutoScroll);
+            var save = (System.Windows.Forms.Button)dialog.AcceptButton!;
+            var cancel = (System.Windows.Forms.Button)dialog.CancelButton!;
+            var restore = controls.OfType<System.Windows.Forms.Button>()
+                .Single(button => button.Text == "恢复默认");
+            Rectangle InDialog(System.Windows.Forms.Control control) =>
+                dialog.RectangleToClient(control.Parent!.RectangleToScreen(control.Bounds));
+            Check(new[] { save, cancel, restore }.All(button =>
+                    dialog.ClientRectangle.Contains(InDialog(button))
+                    && InDialog(button).Top >= InDialog(scroll).Bottom),
+                $"settings actions remain visible outside the scroll area at {scale * 100}% scaling");
+            Check(!scroll.HorizontalScroll.Visible,
+                $"settings content fits the viewport width at {scale * 100}% scaling");
+
+            if (scale >= 2f)
+            {
+                Check(scroll.VerticalScroll.Visible,
+                    $"settings overflow can be scrolled at {scale * 100}% scaling");
+            }
+
+            var directoryHint = controls.OfType<System.Windows.Forms.Label>()
+                .Single(label => label.Text == "「保存」截图时会优先打开这个文件夹。");
+            scroll.ScrollControlIntoView(directoryHint);
+            Pump();
+            Check(InDialog(scroll).Contains(InDialog(directoryHint)),
+                $"the last settings row can be reached at {scale * 100}% scaling");
+            Check(controls.OfType<System.Windows.Forms.Label>().All(label =>
+                    label.Height >= label.GetPreferredSize(new System.Drawing.Size(label.Width, 0)).Height),
+                $"settings labels wrap without vertical clipping at {scale * 100}% scaling");
+            Check(new[] { save, cancel, restore }.All(button =>
+                    dialog.ClientRectangle.Contains(InDialog(button))),
+                $"scrolling keeps settings actions visible at {scale * 100}% scaling");
+
+            dialog.ClientSize = new System.Drawing.Size((int)(360 * scale), (int)(260 * scale));
+            dialogType.GetMethod("FitToWorkingArea", Private)!
+                .Invoke(dialog, new object[] { workArea, false });
+            Pump();
+            Check(!scroll.HorizontalScroll.Visible
+                && controls.OfType<System.Windows.Forms.Label>().All(label =>
+                    label.Height >= label.GetPreferredSize(new System.Drawing.Size(label.Width, 0)).Height)
+                && new[] { save, cancel, restore }.All(button =>
+                    dialog.ClientRectangle.Contains(InDialog(button))),
+                $"a narrower settings window wraps text and keeps actions visible at {scale * 100}% scaling");
+
+            var saveDirectory = (System.Windows.Forms.TextBox)dialogType
+                .GetField("_saveDirectory", Private)!.GetValue(dialog)!;
+            saveDirectory.Text = Path.Combine(Path.GetTempPath(), "DeskNote-missing-" + Guid.NewGuid().ToString("N"));
+            save.PerformClick();
+            Pump();
+            var message = (System.Windows.Forms.Label)dialogType
+                .GetField("_message", Private)!.GetValue(dialog)!;
+            Check(dialog.DialogResult != System.Windows.Forms.DialogResult.OK
+                && message.Text == "保存位置不存在，请重新选择。"
+                && dialog.ClientRectangle.Contains(InDialog(message)),
+                $"settings validation stays visible at {scale * 100}% scaling");
+            restore.PerformClick();
+            Check(!(bool)dialogType.GetProperty("StartAtLoginSetting")!.GetValue(dialog)!,
+                "restore defaults disables startup before saving");
+            save.PerformClick();
+            Check(dialog.DialogResult == System.Windows.Forms.DialogResult.OK,
+                $"settings can still be restored and saved at {scale * 100}% scaling");
+            dialog.Close();
+        }
+    }
+
+    private static void RunStartupRegistrationChecks()
+    {
+        // Exercise real registry operations in a disposable key, never the user's Run key.
+        var registryPath = @"Software\DeskNote.Tests\Startup-" + Guid.NewGuid().ToString("N");
+        var startupType = Assembly.Load("DeskNote").GetType("DeskNote.StartupRegistration")!;
+        var executable = @"C:\测试 Apps\DeskNote\DeskNote.exe";
+        object Create(string path) => Activator.CreateInstance(startupType,
+            new object[] { path, registryPath })!;
+        bool Enabled(object registration) =>
+            (bool)startupType.GetProperty("Enabled")!.GetValue(registration)!;
+        void SetEnabled(object registration, bool enabled) =>
+            startupType.GetMethod("SetEnabled")!.Invoke(registration, new object[] { enabled });
+
+        try
+        {
+            var startup = Create(executable);
+            Check(!Enabled(startup), "startup defaults to disabled when no Windows entry exists");
+            SetEnabled(startup, false);
+            Check(!Enabled(startup), "disabling an absent startup entry is safe");
+            SetEnabled(startup, true);
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(registryPath, writable: true)!)
+            {
+                Check((string?)key.GetValue("DeskNote") == "\"" + executable + "\" --startup",
+                    "startup quotes executable paths and launches hidden");
+                key.SetValue("OtherApp", "keep");
+            }
+            Check(Enabled(Create(executable)), "startup state survives a new application session");
+            var moved = @"D:\New Folder\DeskNote.exe";
+            SetEnabled(Create(moved), true);
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(registryPath)!)
+            {
+                Check((string?)key.GetValue("DeskNote") == "\"" + moved + "\" --startup",
+                    "saving enabled startup refreshes the executable location");
+            }
+            SetEnabled(startup, false);
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(registryPath, writable: true)!)
+            {
+                Check(!Enabled(startup) && (string?)key.GetValue("OtherApp") == "keep",
+                    "disabling startup removes only DeskNote's entry");
+                key.SetValue("DeskNote", "\"" + executable + "\" --startup");
+                Check(Enabled(startup), "startup reflects external Windows entry changes");
+            }
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(registryPath, throwOnMissingSubKey: false);
         }
     }
 

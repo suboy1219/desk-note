@@ -26,6 +26,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Editor regression checks failed.' }
           dotnet run --project tests/SyncTests/SyncTests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Sync regression checks failed.' }
+          dotnet run --project tests/SingleInstanceTests/SingleInstanceTests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Single-instance regression checks failed.' }
       - name: Build and package Windows x64
         shell: pwsh
         run: |

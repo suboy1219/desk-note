@@ -1260,6 +1260,7 @@ internal sealed class NoteForm : Form
         TopMost = false;
         try
         {
+            var startup = new StartupRegistration(Application.ExecutablePath);
             using var dialog = new SettingsDialog(
                 _hotkeyModifiers,
                 _hotkeyKey,
@@ -1269,6 +1270,7 @@ internal sealed class NoteForm : Form
                 _pinHotkeyKey,
                 _snipHideNote,
                 _snipSaveDirectory,
+                startup.Enabled,
                 _dark)
             {
                 Owner = this,
@@ -1276,8 +1278,13 @@ internal sealed class NoteForm : Form
 
             if (dialog.ShowDialog(this) == DialogResult.OK)
             {
-                accepted = ApplySettings(dialog);
+                accepted = ApplySettings(dialog, startup);
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            MessageBox.Show(this, "无法读取开机自启动设置：" + ex.Message,
+                "设置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -1293,7 +1300,7 @@ internal sealed class NoteForm : Form
         }
     }
 
-    private bool ApplySettings(SettingsDialog dialog)
+    private bool ApplySettings(SettingsDialog dialog, StartupRegistration startup)
     {
         var showChanged = !SameHotkey(
             dialog.ShowModifiers,
@@ -1321,8 +1328,8 @@ internal sealed class NoteForm : Form
         var previousCaptureRegistered = _captureHotkeyRegistered;
         var previousPinRegistered = _pinHotkeyRegistered;
         string? failed = null;
+        string? startupError = null;
 
-        if (showChanged || captureChanged || pinChanged)
         {
             if (showChanged && _hotkeyRegistered)
             {
@@ -1381,6 +1388,19 @@ internal sealed class NoteForm : Form
                 }
             }
 
+            if (failed is null)
+            {
+                try
+                {
+                    startup.SetEnabled(dialog.StartAtLoginSetting);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    failed = string.Empty;
+                    startupError = "开机自启动设置失败，设置未保存：" + ex.Message;
+                }
+            }
+
             if (failed is not null)
             {
                 if (showChanged && _hotkeyRegistered)
@@ -1430,7 +1450,7 @@ internal sealed class NoteForm : Form
 
                 UpdateHotkeyUi();
                 SyncWindowAvailability();
-                var message = failed + " 注册失败，可能已被其他程序占用。设置未保存。";
+                var message = startupError ?? failed + " 注册失败，可能已被其他程序占用。设置未保存。";
                 SetStatus(message, error: true);
                 MessageBox.Show(
                     this,
@@ -2561,6 +2581,14 @@ internal sealed class NoteForm : Form
         }
 
         ShowInFront();
+    }
+
+    internal void ActivateFromLaunch()
+    {
+        if (!_closing && !IsDisposed && !Disposing)
+        {
+            ShowInFront();
+        }
     }
 
     private void ShowInFront()

@@ -1,33 +1,41 @@
-## DeskNote v1.6.1
+## DeskNote v1.7.0
 
-### 剪贴板历史
+### 开机自启动
 
-- 最多保留最近 100 条；超过上限时自动移除最旧记录及对应图片。
-- 文本、图片和文件列表内容相同时不再重复记录，再次复制会把已有记录移到最前并更新时间。
-- 启动时会自动合并旧版本历史中已有的重复项。
+- 在「设置 → 启动」中勾选「开机自启动」并保存，即可在登录 Windows 后后台运行；默认关闭，无需管理员权限。
+- 取消勾选并保存即可关闭；移动程序后重新勾选并保存，可更新启动路径。
+- 读取 Windows 中的实际启动项状态；保存失败时会提示错误，不保存本次设置。
 
-### 云同步与附件
+### 单实例与窗口唤回
 
-- 开启自动同步时，从后台返回 DeskNote 会触发一次同步。
-- 每次成功同步后会清理本机和 WebDAV 上不再被 `note.txt` 引用的旧附件与空哈希目录。
-- 最近 10 分钟内创建的文件、仍被引用的文件以及包含未知内容的目录会保留；清理前会再次核对远端便签，避免与其他设备的并发修改冲突。
+- 同一 Windows 会话中，不同目录和版本的 DeskNote 共用单实例锁。
+- 再次打开程序会唤回已有窗口；重复以 `--startup` / `--silent` 启动时保持静默。
+- 启动期间收到的唤回请求会保留，程序异常退出后可重新启动。
+
+### 设置窗口
+
+- 设置窗口支持调整大小，内容超出时可滚动，底部操作按钮和提示始终可见。
+- 适配高 DPI、小屏幕与多显示器工作区，文本可换行，窗口不会超出当前屏幕工作区。
 
 ### 下载与更新
 
-- Windows x64：推荐 `DeskNote-v1.6.1-win-x64-standalone.zip`（包含运行时）；`DeskNote-v1.6.1-win-x64-framework-dependent.zip` 需要 .NET 10 Desktop Runtime x64。先退出旧程序，再替换文件，现有便签和设置保留。
-- `SHA256SUMS.txt` 校验 Windows ZIP。
-- 本次发布仅提供 Windows 构建，不包含 Android 与 HarmonyOS 安装包；已有安装和数据不受影响。
+- Windows x64：推荐 `DeskNote-v1.7.0-win-x64-standalone.zip`（包含运行时）；`DeskNote-v1.7.0-win-x64-framework-dependent.zip` 需要 .NET 10 Desktop Runtime x64。
+- 先退出旧程序，再替换文件，现有便签和设置保留。`SHA256SUMS.txt` 用于校验 Windows ZIP。
+- 若此前在 `shell:startup` 中手动创建过快捷方式，请删除旧快捷方式以免重复启动。
+- 本次发布仅提供 Windows 构建，不包含 Android 与 HarmonyOS 安装包。
 
 ### 验证
 
-- 63 项编辑器、截图与剪贴板回归检查。
-- 15 项桌面同步检查。
-- Windows Release 构建、两种 Windows x64 包打包与 GitHub Release 发布通过。
+- 编辑器、截图、剪贴板、启动项读写和设置窗口回归检查通过，覆盖 100%、150%、200%、300% 缩放。
+- 15 项桌面同步回归检查通过。
+- 单实例跨进程唤回、正常退出后重启和异常退出恢复检查通过。
 
 ### English
 
-DeskNote v1.6.1 improves clipboard history and sync cleanup. Clipboard history now keeps the most recent 100 entries and deduplicates identical text, images, and file lists; existing duplicates are merged on startup, and copying an item again moves it to the front.
+DeskNote v1.7.0 adds an optional start-at-sign-in switch in Settings. It registers the current executable for the current Windows user and starts hidden, without requiring administrator access. Disable it by unchecking the option and saving. If you move the executable, save the enabled option again to update its path.
 
-Automatic sync now runs when DeskNote returns to the foreground. After a successful sync, unreferenced local and remote attachment files and empty hash folders are removed, with a 10-minute grace period. Referenced files, recent files, and directories containing unknown content are retained, and cleanup rechecks the remote note to avoid racing another device.
+Launching DeskNote again now brings the existing window to the foreground. Copies in different folders and versions share the same instance lock within a Windows session. Repeated `--startup` / `--silent` launches remain silent, activation requests during startup are retained, and the app can restart after a crash.
 
-This release provides Windows x64 packages only; Android and HarmonyOS packages are not included. Windows updates preserve notes and settings.
+The settings window is resizable and scrollable, with persistent action buttons and validation messages. It adapts to high DPI, smaller screens, and multiple monitors. Regression checks cover 100%, 150%, 200%, and 300% scaling, startup registration, single-instance behavior, and desktop sync.
+
+This release provides Windows x64 packages only. Exit the old app before replacing its files; notes and settings are preserved. If you previously created a shortcut in `shell:startup`, remove it to avoid duplicate launches.

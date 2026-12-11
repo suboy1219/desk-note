@@ -25,8 +25,8 @@
 - **亮色 / 暗色**：`Ctrl+T` 或右下角按钮切换，记住主题偏好。
 - **轻巧编辑**：多行纯文本、Tab、不自动换行（超长行可横向滚动），窗口可拉伸，最小 300 × 220。
 - **每条一种底色**：相邻条目用 6 种低饱和底色轮换，亮色 / 暗色各一套色调，易区分又不刺眼；条目之间留有空隙，文字深浅与字号也会随条目轻微变化。回车后每个非空行都是独立条目，链接和列表项也不会并入上一条。
-- **单实例**：重复启动不会打开多个便签。
-- **可选开机自启**：支持 `--startup` 参数，登录后先隐藏，等待快捷键呼出。
+- **单实例**：同一登录会话内只运行一个便签，不同目录或版本也不能多开；重复手动启动会唤回已有窗口，`--startup` / `--silent` 重复启动保持静默。
+- **可选开机自启**：在设置中开启「开机自启动」，登录 Windows 后在后台运行，等待快捷键呼出。
 
 ## 下载与运行
 
@@ -34,8 +34,8 @@
 
 | 文件 | 适合谁 | 运行要求 |
 | --- | --- | --- |
-| `DeskNote-v1.6.1-win-x64-standalone.zip` | 推荐，大多数用户 | 已包含 .NET 运行时 |
-| `DeskNote-v1.6.1-win-x64-framework-dependent.zip` | 已安装 .NET 的用户 | .NET 10 Desktop Runtime x64 |
+| `DeskNote-v1.7.0-win-x64-standalone.zip` | 推荐，大多数用户 | 已包含 .NET 运行时 |
+| `DeskNote-v1.7.0-win-x64-framework-dependent.zip` | 已安装 .NET 的用户 | .NET 10 Desktop Runtime x64 |
 | `SHA256SUMS.txt` | 校验下载文件 | 比对 SHA-256 哈希值 |
 
 支持 Windows 10 / 11 x64，无需安装器。完整包首次运行时会将内嵌本机库解压到临时目录。精简包请安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。
@@ -92,17 +92,11 @@ ArkTS / ArkUI 客户端源码位于 [`harmony/`](harmony/README.md)，面向 Har
 
 ## 开机自启（可选）
 
-程序不会自动修改启动项。
+打开「设置 → 启动」，勾选「开机自启动」并点击「保存」。默认关闭；取消勾选并保存即可关闭，无需管理员权限。
 
-1. 为解压后的 `DeskNote.exe` 创建快捷方式。
-2. 在快捷方式「属性 → 目标」的路径后加上 ` --startup`，例如：`"C:\Apps\DeskNote\DeskNote.exe" --startup`。
-3. 将快捷方式放入以下文件夹（可粘贴到资源管理器地址栏）：
+启用后会在当前用户的 Windows 启动项中登记 `DeskNote.exe --startup`。登录后在后台运行，按当前快捷键（默认 `Alt+F3`）呼出。不带参数手动启动时直接显示窗口，`--silent` 与 `--startup` 等效。移动程序目录后，重新勾选并保存即可更新启动路径。
 
-   ```text
-   %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup
-   ```
-
-登录后在后台运行，按当前快捷键（默认 `Alt+F3`）呼出。删除快捷方式即可取消自启。不带参数手动启动时直接显示窗口。`--silent` 与 `--startup` 等效。
+如果以前手动在 `shell:startup` 文件夹创建过启动快捷方式，请先删除旧快捷方式，避免重复启动；设置开关只管理本程序创建的启动项。
 
 ## 数据与备份
 
@@ -163,7 +157,8 @@ dotnet publish DeskNote.csproj -c Release -r win-x64 -p:SelfContained=false -p:P
 | `ClipboardHistory.cs` | 剪贴板历史模型、本地持久化、100 条上限与每日 23:00 清理边界 |
 | `ClipboardHistoryView.cs` | 剪贴板 tab 的搜索、记录列表与复制 / 删除界面 |
 | `HotkeyDialog.cs` | 更换全局快捷键的对话框与按键校验 |
-| `SettingsDialog.cs` | 统一设置面板：快捷键、截屏行为与保存位置 |
+| `SettingsDialog.cs` | 统一设置面板：开机自启动、快捷键、截屏行为与保存位置 |
+| `StartupRegistration.cs` | 当前用户的 Windows 开机自启动项管理 |
 | `ScreenCaptureOverlay.cs` | 多显示器截图蒙层、区域选择与截图工具栏 |
 | `PinnedImageForm.cs` | 可拖动、缩放的置顶贴图窗口 |
 | `SnipHotkeyDialog.cs` | 截图与贴图快捷键设置 |

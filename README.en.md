@@ -25,7 +25,7 @@ A quiet Windows desktop notepad. Press `Alt+F3` (customizable), capture a though
 - **Light and dark themes**: use `Ctrl+T` or the bottom-right button; your preference is remembered.
 - **Simple editing**: multiline plain text, tabs, no auto-wrap (long lines scroll horizontally), and a resizable window, with a minimum size of 300 × 220.
 - **One tint per entry**: adjacent entries cycle through six low-saturation background tints, with a separate set for light and dark themes. Entries are separated by a little space, and text tone and size shift subtly from entry to entry. Each nonempty line is a separate entry, including links and list items.
-- **Single instance**: launching again does not open another note.
+- **Single instance**: only one note runs per Windows session, including copies in different folders or versions. Launching again brings back the existing window; repeated `--startup` / `--silent` launches stay silent.
 - **Optional startup launch**: `--startup` starts hidden at sign-in, ready for the global shortcut.
 
 ## Download and run
@@ -34,8 +34,8 @@ Choose a **Windows x64** ZIP from [Releases](https://github.com/suboy1219/desk-n
 
 | File | Best for | Requirements |
 | --- | --- | --- |
-| `DeskNote-v1.6.1-win-x64-standalone.zip` | Recommended for most users | Includes the .NET runtime |
-| `DeskNote-v1.6.1-win-x64-framework-dependent.zip` | Users who already have .NET | .NET 10 Desktop Runtime x64 |
+| `DeskNote-v1.7.0-win-x64-standalone.zip` | Recommended for most users | Includes the .NET runtime |
+| `DeskNote-v1.7.0-win-x64-framework-dependent.zip` | Users who already have .NET | .NET 10 Desktop Runtime x64 |
 | `SHA256SUMS.txt` | Verifying downloads | Compare SHA-256 file hashes |
 
 Supports Windows 10 / 11 x64; no installer is needed. The standalone build extracts its bundled native libraries to a temporary directory on first launch. The smaller build requires [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -92,17 +92,11 @@ Behavior:
 
 ## Start at sign-in (optional)
 
-DeskNote does not create a startup entry automatically.
+In **Settings → 启动 (Startup)**, check **开机自启动 (Start at sign-in)** and click **Save**. It is off by default. Uncheck it and save to disable it; administrator access is not required.
 
-1. Create a shortcut to the extracted `DeskNote.exe`.
-2. Open the shortcut's **Properties** and append ` --startup` to its **Target**, for example: `"C:\Apps\DeskNote\DeskNote.exe" --startup`.
-3. Put the shortcut in this folder (paste the path into File Explorer's address bar):
+This registers `DeskNote.exe --startup` in the current user's Windows startup entries. The app starts hidden at sign-in; press your current shortcut (default `Alt+F3`) to show it. Starting without arguments shows the window immediately. `--silent` is an alias for `--startup`. After moving the app, check the option and save again to refresh its path.
 
-   ```text
-   %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup
-   ```
-
-The app starts hidden at sign-in; press your current shortcut (default `Alt+F3`) to show it. Delete the shortcut to disable startup launch. Starting without arguments shows the window immediately. `--silent` is an alias for `--startup`.
+If you previously added a shortcut manually in `shell:startup`, delete that shortcut to avoid duplicate launches. The setting manages only the startup entry created by DeskNote.
 
 ## Data and backups
 
@@ -163,7 +157,8 @@ Pushing a `v*.*.*` version tag triggers the [release workflow](.github/workflows
 | `ClipboardHistory.cs` | Clipboard history model, local persistence, 100-entry limit, and the daily 23:00 cutoff |
 | `ClipboardHistoryView.cs` | Clipboard tab search, entry list, and copy / delete UI |
 | `HotkeyDialog.cs` | Shortcut-change dialog and key validation |
-| `SettingsDialog.cs` | Unified settings for shortcuts, capture behavior, and save location |
+| `SettingsDialog.cs` | Unified settings for startup, shortcuts, capture behavior, and save location |
+| `StartupRegistration.cs` | Windows startup entry management for the current user |
 | `ScreenCaptureOverlay.cs` | Multi-monitor capture overlay, region selection, and toolbar |
 | `PinnedImageForm.cs` | Resizable always-on-top image pin window |
 | `SnipHotkeyDialog.cs` | Capture and pin shortcut settings |

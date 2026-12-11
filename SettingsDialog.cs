@@ -10,6 +10,7 @@ internal sealed class SettingsDialog : Form
     private readonly Button _captureField;
     private readonly Button _pinField;
     private readonly CheckBox _hideNote;
+    private readonly CheckBox _startAtLogin;
     private readonly TextBox _saveDirectory;
     private readonly Button _browseButton;
     private readonly Label _message;
@@ -39,6 +40,7 @@ internal sealed class SettingsDialog : Form
         uint pinKey,
         bool hideNote,
         string saveDirectory,
+        bool startAtLogin,
         bool dark)
     {
         _showModifiers = showModifiers;
@@ -63,11 +65,12 @@ internal sealed class SettingsDialog : Form
         Text = "设置";
         ShowInTaskbar = false;
         TopMost = true;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(560, 470);
+        ClientSize = new Size(560, 600);
+        MinimumSize = new Size(360, 220);
         BackColor = _paper;
         ForeColor = _ink;
         Font = new Font("Microsoft YaHei UI", 9f);
@@ -76,58 +79,61 @@ internal sealed class SettingsDialog : Form
         var title = new Label
         {
             Text = "设置",
-            Bounds = new Rectangle(16, 12, 528, 24),
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 0, 6),
             Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold),
             BackColor = _paper,
             ForeColor = _ink,
         };
         var subtitle = CreateLabel(
-            "调整全局快捷键和截图行为，点击「保存」后生效。",
-            16,
-            38,
-            528,
-            20,
+            "调整启动、全局快捷键和截图设置，点击「保存」后生效。",
             _muted,
             9f);
 
-        var hotkeyTitle = CreateSectionLabel("快捷键", 16, 68);
-        var hotkeyLine = CreateSeparator(16, 92, 528);
-        var showLabel = CreateLabel("呼出 / 收起便签", 16, 108, 118, 22, _ink, 9f);
-        _showField = CreateField(140, 104);
+        var showLabel = CreateLabel("呼出 / 收起便签", _ink, 9f);
+        _startAtLogin = new CheckBox
+        {
+            Text = "开机自启动",
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 0, 6),
+            Checked = startAtLogin,
+            BackColor = _paper,
+            ForeColor = _ink,
+            UseVisualStyleBackColor = false,
+        };
+        var startupHint = CreateLabel(
+            "登录 Windows 后在后台运行，按呼出快捷键显示便签。",
+            _muted,
+            8.5f);
+        _showField = CreateField();
         _showField.Click += (_, _) => BeginListening(_showField);
 
         var hotkeyHint = CreateLabel(
             "需包含 Ctrl 或 Alt，Shift 可搭配使用。",
-            16,
-            144,
-            528,
-            18,
             _muted,
             8.5f);
 
-        var snipTitle = CreateSectionLabel("截屏", 16, 174);
-        var snipLine = CreateSeparator(16, 198, 528);
-        var captureLabel = CreateLabel("区域截图", 16, 214, 118, 22, _ink, 9f);
-        _captureField = CreateField(140, 210);
+        var captureLabel = CreateLabel("区域截图", _ink, 9f);
+        _captureField = CreateField();
         _captureField.Click += (_, _) => BeginListening(_captureField);
 
-        var pinLabel = CreateLabel("贴图剪贴板", 16, 254, 118, 22, _ink, 9f);
-        _pinField = CreateField(140, 250);
+        var pinLabel = CreateLabel("贴图剪贴板", _ink, 9f);
+        _pinField = CreateField();
         _pinField.Click += (_, _) => BeginListening(_pinField);
 
         var snipHint = CreateLabel(
             "F1–F24 可单独使用；其他按键需搭配 Ctrl 或 Alt。",
-            16,
-            290,
-            528,
-            18,
             _muted,
             8.5f);
 
         _hideNote = new CheckBox
         {
             Text = "截图时暂时隐藏便签，避免便签出现在截图中",
-            Bounds = new Rectangle(16, 316, 528, 24),
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 6, 0, 10),
             Checked = hideNote,
             BackColor = _paper,
             ForeColor = _ink,
@@ -135,10 +141,11 @@ internal sealed class SettingsDialog : Form
             UseVisualStyleBackColor = false,
         };
 
-        var directoryLabel = CreateLabel("保存位置", 16, 350, 118, 22, _ink, 9f);
+        var directoryLabel = CreateLabel("保存位置", _ink, 9f);
         _saveDirectory = new TextBox
         {
-            Bounds = new Rectangle(140, 346, 310, 28),
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 3, 8, 0),
             Text = saveDirectory,
             PlaceholderText = "留空则保存到「图片」文件夹",
             BackColor = _field,
@@ -146,30 +153,26 @@ internal sealed class SettingsDialog : Form
             BorderStyle = BorderStyle.FixedSingle,
             Font = new Font("Microsoft YaHei UI", 9.5f),
         };
-        _browseButton = CreateButton("浏览…", 458, 345, 86);
+        _browseButton = CreateButton("浏览…", 86);
+        _browseButton.Margin = Padding.Empty;
         _browseButton.Click += (_, _) => BrowseSaveDirectory();
 
         var directoryHint = CreateLabel(
             "「保存」截图时会优先打开这个文件夹。",
-            16,
-            378,
-            528,
-            18,
             _muted,
             8.5f);
 
         _message = CreateLabel(
             "点击快捷键框后直接按下新的组合键；Esc 取消录入。",
-            16,
-            398,
-            528,
-            18,
             _muted,
             9f);
 
-        var restoreButton = CreateButton("恢复默认", 16, 426, 108);
-        var cancelButton = CreateButton("取消", 390, 426, 72);
-        var saveButton = CreateButton("保存", 470, 426, 74);
+        var restoreButton = CreateButton("恢复默认", 108);
+        var cancelButton = CreateButton("取消", 72);
+        var saveButton = CreateButton("保存", 74);
+        restoreButton.Margin = new Padding(0, 6, 0, 0);
+        cancelButton.Margin = new Padding(8, 6, 0, 0);
+        saveButton.Margin = new Padding(8, 6, 0, 0);
 
         restoreButton.Click += (_, _) =>
         {
@@ -180,6 +183,7 @@ internal sealed class SettingsDialog : Form
             _pinModifiers = 0;
             _pinKey = NativeMethods.VkF3;
             _hideNote.Checked = true;
+            _startAtLogin.Checked = false;
             _saveDirectory.Text = string.Empty;
             _listeningField = null;
             RefreshFields();
@@ -191,32 +195,88 @@ internal sealed class SettingsDialog : Form
         saveButton.Click += (_, _) => SaveAndClose();
         AcceptButton = saveButton;
 
-        Controls.AddRange(
-        [
-            title,
-            subtitle,
-            hotkeyTitle,
-            hotkeyLine,
-            showLabel,
-            _showField,
-            hotkeyHint,
-            snipTitle,
-            snipLine,
-            captureLabel,
-            _captureField,
-            pinLabel,
-            _pinField,
-            snipHint,
-            _hideNote,
-            directoryLabel,
-            _saveDirectory,
-            _browseButton,
-            directoryHint,
-            _message,
-            restoreButton,
-            cancelButton,
-            saveButton,
-        ]);
+        var directoryRow = new TableLayoutPanel
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 0, 6),
+            ColumnCount = 2,
+            RowCount = 1,
+        };
+        directoryRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        directoryRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        directoryRow.Controls.Add(_saveDirectory, 0, 0);
+        directoryRow.Controls.Add(_browseButton, 1, 0);
+
+        var content = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = Padding.Empty,
+            ColumnCount = 2,
+            RowCount = 0,
+        };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        AddRow(content, title);
+        AddRow(content, subtitle);
+        AddSection(content, "启动");
+        AddRow(content, _startAtLogin);
+        AddRow(content, startupHint);
+        AddSection(content, "快捷键");
+        AddRow(content, showLabel, _showField);
+        AddRow(content, hotkeyHint);
+        AddSection(content, "截屏");
+        AddRow(content, captureLabel, _captureField);
+        AddRow(content, pinLabel, _pinField);
+        AddRow(content, snipHint);
+        AddRow(content, _hideNote);
+        AddRow(content, directoryLabel, directoryRow);
+        AddRow(content, directoryHint);
+
+        var scroll = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            Padding = new Padding(16, 12, 16, 6),
+            Margin = Padding.Empty,
+        };
+        scroll.Controls.Add(content);
+
+        // Keep the status and actions accessible even when the settings need scrolling.
+        var footer = new TableLayoutPanel
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Padding = new Padding(16, 6, 16, 14),
+            Margin = Padding.Empty,
+            ColumnCount = 4,
+            RowCount = 2,
+        };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.Controls.Add(_message, 0, 0);
+        footer.SetColumnSpan(_message, 4);
+        footer.Controls.Add(restoreButton, 0, 1);
+        footer.Controls.Add(cancelButton, 2, 1);
+        footer.Controls.Add(saveButton, 3, 1);
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Margin = Padding.Empty,
+            ColumnCount = 1,
+            RowCount = 2,
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(scroll, 0, 0);
+        layout.Controls.Add(footer, 0, 1);
+        Controls.Add(layout);
 
         RefreshFields();
         ResumeLayout(true);
@@ -236,7 +296,40 @@ internal sealed class SettingsDialog : Form
 
     public bool HideNoteSetting => _hideNote.Checked;
 
+    public bool StartAtLoginSetting => _startAtLogin.Checked;
+
     public string SaveDirectorySetting => _saveDirectory.Text.Trim();
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        FitToWorkingArea(Screen.FromControl(Owner ?? this).WorkingArea, center: true);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        FitToWorkingArea(Screen.FromRectangle(e.SuggestedRectangle).WorkingArea, center: false);
+    }
+
+    private void FitToWorkingArea(Rectangle workingArea, bool center)
+    {
+        // WinForms scales the controls before Load / DpiChanged. Constrain the window
+        // afterwards so a high-DPI or smaller monitor can use the scrollable body.
+        MinimumSize = new Size(
+            Math.Min(MinimumSize.Width, workingArea.Width),
+            Math.Min(MinimumSize.Height, workingArea.Height));
+        var width = Math.Min(Width, workingArea.Width);
+        var height = Math.Min(Height, workingArea.Height);
+        var origin = center ? Owner?.Bounds ?? workingArea : Bounds;
+        var x = center ? origin.Left + (origin.Width - width) / 2 : Left;
+        var y = center ? origin.Top + (origin.Height - height) / 2 : Top;
+        Bounds = new Rectangle(
+            Math.Clamp(x, workingArea.Left, workingArea.Right - width),
+            Math.Clamp(y, workingArea.Top, workingArea.Bottom - height),
+            width,
+            height);
+    }
 
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -446,44 +539,63 @@ internal sealed class SettingsDialog : Form
 
     private Label CreateLabel(
         string text,
-        int x,
-        int y,
-        int width,
-        int height,
         Color color,
         float size) =>
         new()
         {
             Text = text,
-            Bounds = new Rectangle(x, y, width, height),
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 0, 6),
+            TextAlign = ContentAlignment.MiddleLeft,
             BackColor = _paper,
             ForeColor = color,
             Font = new Font("Microsoft YaHei UI", size),
-            AutoEllipsis = true,
         };
 
-    private Label CreateSectionLabel(string text, int x, int y) =>
-        new()
+    private void AddSection(TableLayoutPanel content, string text)
+    {
+        AddRow(content, new Label
         {
             Text = text,
-            Bounds = new Rectangle(x, y, 528, 20),
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 12, 0, 6),
             BackColor = _paper,
             ForeColor = _ink,
             Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
-        };
-
-    private Panel CreateSeparator(int x, int y, int width) =>
-        new()
+        });
+        AddRow(content, new Panel
         {
-            Bounds = new Rectangle(x, y, width, 1),
+            Height = 1,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 0, 0, 6),
             BackColor = _hover,
-        };
+        });
+    }
 
-    private Button CreateField(int x, int y)
+    private static void AddRow(TableLayoutPanel content, Control first, Control? second = null)
+    {
+        var row = content.RowCount++;
+        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        content.Controls.Add(first, 0, row);
+        if (second is null)
+        {
+            content.SetColumnSpan(first, 2);
+        }
+        else
+        {
+            content.Controls.Add(second, 1, row);
+        }
+    }
+
+    private Button CreateField()
     {
         var button = new Button
         {
-            Bounds = new Rectangle(x, y, 404, 34),
+            Height = 34,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 0, 6),
             FlatStyle = FlatStyle.Flat,
             BackColor = _field,
             ForeColor = _ink,
@@ -498,12 +610,13 @@ internal sealed class SettingsDialog : Form
         return button;
     }
 
-    private Button CreateButton(string text, int x, int y, int width)
+    private Button CreateButton(string text, int width)
     {
         var button = new Button
         {
             Text = text,
-            Bounds = new Rectangle(x, y, width, 30),
+            AutoSize = true,
+            MinimumSize = new Size(width, 30),
             FlatStyle = FlatStyle.Flat,
             BackColor = _paper,
             ForeColor = _ink,
