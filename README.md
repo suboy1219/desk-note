@@ -2,7 +2,8 @@
 
 **DeskNote is a Windows desktop sticky notes and clipboard history utility with global hotkeys, automatic saving, screenshots, attachments and optional WebDAV sync.**
 
-官网: [https://suboy1219.github.io/suboy](https://suboy1219.github.io/suboy)
+**项目介绍 / Project website:** [简体中文](https://suboy1219.github.io/suboy/tools/desk-note/) · [English](https://suboy1219.github.io/suboy/en/tools/desk-note/)
+
 
 **简体中文** | [English](README.en.md)
 
